@@ -5,3 +5,4 @@ _bmad/
 **/.fastembed_cache/*.superpowers/
 .superpowers/
 .worktrees/
+.dual-graph/
