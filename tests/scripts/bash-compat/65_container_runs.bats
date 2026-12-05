@@ -87,6 +87,34 @@ one_beat() {
     ! podman network exists colony-lead-miner-1-net
 }
 
+# A podman whose VM is down until "machine start" runs; $1 is what "machine start" exits with.
+podman_down() {
+    printf '#!/bin/sh\ncase "$1 $2" in\n  "info "*) [ -f %q ] || exit 125 ;;\n  "machine start") echo started >> %q; [ %q = 0 ] && : > %q; exit %q ;;\nesac\nexec %q "$@"\n' \
+        "$work/up" "$work/machine.log" "$1" "$work/up" "$1" "$work/podman" > "$work/podman-down"
+    chmod +x "$work/podman-down"
+    export COLONY_PODMAN="$work/podman-down"
+}
+
+@test "a stopped podman machine is started before the run" {
+    [ "$(uname -s)" = Darwin ] || skip "podman needs a machine only on macOS"
+    podman_down 0
+    one_beat 'uname -s' 'PASS: ran'
+    [ "$(cat "$work/machine.log")" = started ]
+    run q "SELECT kind FROM events WHERE kind = 'ContainerStarted'"
+    [ "$output" = ContainerStarted ]
+    run q "SELECT json_extract(data, '$.outcome') FROM events WHERE kind = 'HeartbeatAnswered'"
+    [ "$output" = idle ]
+}
+
+@test "a podman machine that will not start fails the run and says so" {
+    [ "$(uname -s)" = Darwin ] || skip "podman needs a machine only on macOS"
+    podman_down 1
+    one_beat 'uname -s' 'PASS: ran'
+    run q "SELECT json_extract(data, '$.outcome') || '|' || json_extract(data, '$.error') FROM events WHERE kind = 'HeartbeatAnswered'"
+    [[ "$output" == "missed|"*"its machine did not start"* ]]
+    [ ! -s "$work/ollama/requests.jsonl" ]
+}
+
 @test "a call to a host that was not granted is blocked and recorded; there is no other way out" {
     one_beat 'curl -sS -m 5 -o /dev/null https://example.com/; echo "proxied=$?"; curl -sS -m 3 --noproxy "*" -o /dev/null http://192.0.2.1/; echo "direct=$?"' \
         'WARN: could not reach example.com' --allow-host news.ycombinator.com

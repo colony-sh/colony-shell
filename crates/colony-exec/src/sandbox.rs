@@ -72,6 +72,21 @@ fn run(cmd: &mut Command) -> Result<Output, String> {
     }
 }
 
+/// On macOS podman runs in a VM, and nothing starts it at login or after it stops: when
+/// podman cannot be reached, start the VM before the run needs it. Elsewhere podman is
+/// native and there is nothing to start.
+fn ensure_machine() -> Result<(), String> {
+    if !cfg!(target_os = "macos")
+        || run(podman().args(["info", "--format", "{{.Host.Arch}}"])).is_ok()
+    {
+        return Ok(());
+    }
+    tracing::info!("podman is not reachable; starting its machine");
+    run(podman().args(["machine", "start"]))
+        .map(|_| ())
+        .map_err(|e| format!("podman is not reachable and its machine did not start: {e}"))
+}
+
 /// A run's container, its network and its proxy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sandbox {
@@ -119,6 +134,7 @@ impl Sandbox {
         workdir: &Path,
         grants: &[String],
     ) -> Result<Self, String> {
+        ensure_machine()?;
         let mut sandbox = Self::named(agent, run);
         sandbox.remove();
         sandbox.skipped = sandbox.create(image, workdir, grants).map_err(|e| {
@@ -195,7 +211,10 @@ impl Sandbox {
         let out = run(podman().args(["inspect", "-f", &format, &self.proxy]))?;
         let ip = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if ip.is_empty() {
-            return Err(format!("podman: {} has no address on {}", self.proxy, self.network));
+            return Err(format!(
+                "podman: {} has no address on {}",
+                self.proxy, self.network
+            ));
         }
         Ok(ip)
     }
