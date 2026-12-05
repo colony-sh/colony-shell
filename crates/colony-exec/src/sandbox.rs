@@ -147,7 +147,17 @@ impl Sandbox {
         let mut skipped = Vec::new();
         copy_without_secrets(workdir, &base, Path::new(""), &mut skipped)
             .map_err(|e| format!("staging {}: {e}", workdir.display()))?;
-        run(podman().args(["network", "create", "--internal", &self.network]))?;
+        // No DNS server on the internal network: once the proxy joins it, that server is
+        // listed first in the proxy's resolv.conf and refuses outside names (aardvark-dns
+        // forwards nothing for internal networks), so every upstream connect would fail.
+        // The run reaches the proxy by its address instead of its name.
+        run(podman().args([
+            "network",
+            "create",
+            "--internal",
+            "--disable-dns",
+            &self.network,
+        ]))?;
         run(podman()
             .args(["run", "-d", "--name", &self.proxy, "--network", "podman"])
             .args(HARDENING)
@@ -155,7 +165,7 @@ impl Sandbox {
             .arg(format!("0.0.0.0:{PROXY_PORT}"))
             .args(["--allow", &grants.join(",")]))?;
         run(podman().args(["network", "connect", &self.network, &self.proxy]))?;
-        let proxy_url = format!("http://{}:{PROXY_PORT}", self.proxy);
+        let proxy_url = format!("http://{}:{PROXY_PORT}", self.proxy_address()?);
         let mut cmd = podman();
         cmd.args([
             "run",
@@ -174,6 +184,20 @@ impl Sandbox {
         run(cmd.args(["-e", "COLONY_SANDBOX=1", image, "sleep", "infinity"]))?;
         run(podman().args(["exec", &self.container, "cp", "-R", "/base/.", "/work/"]))?;
         Ok(skipped)
+    }
+
+    /// The proxy's address on the run's internal network.
+    fn proxy_address(&self) -> Result<String, String> {
+        let format = format!(
+            "{{{{(index .NetworkSettings.Networks \"{}\").IPAddress}}}}",
+            self.network
+        );
+        let out = run(podman().args(["inspect", "-f", &format, &self.proxy]))?;
+        let ip = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if ip.is_empty() {
+            return Err(format!("podman: {} has no address on {}", self.proxy, self.network));
+        }
+        Ok(ip)
     }
 
     /// What the run changed in its scratch worktree, as a unified diff. Empty if nothing.
