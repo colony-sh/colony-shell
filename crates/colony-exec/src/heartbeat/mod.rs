@@ -127,7 +127,11 @@ fn run_beat(
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             config.cancel = Some(std::sync::Arc::clone(&cancel));
             let watch = sandbox.as_ref().map(|s| s.watch(cancel));
-            let body = format!("{body}{}", crate::agents::notes_prompt(&beat.notes));
+            let body = format!(
+                "{body}{}{}",
+                crate::agents::notes_prompt(&beat.notes),
+                crate::agents::messages_prompt(&beat.messages)
+            );
             let mut outcome = callback(&config, path, &body);
             if watch.is_some_and(crate::sandbox::Watch::stop) {
                 outcome = Err(HeartbeatError::Agent(
@@ -628,6 +632,8 @@ mod agent_beat {
         spec: AgentSpec,
         /// The notes it keeps, which its prompt ends with.
         pub(super) notes: Vec<String>,
+        /// The messages left for this run, which come after the notes.
+        pub(super) messages: Vec<String>,
         /// The event it follows from: the beat's fire, or the last answer.
         fired: i64,
         /// The number its first output takes.
@@ -745,6 +751,7 @@ mod agent_beat {
             run,
             spec: agent.spec.clone(),
             notes: agent.notes.clone(),
+            messages: agent.messages.clone(),
             fired,
             first_output: 1,
         })
@@ -847,6 +854,9 @@ mod agent_beat {
                 run: agent.runs,
                 spec: agent.spec.clone(),
                 notes: agent.notes.clone(),
+                // ponytail: the beat that started this run took its messages; a resumed part
+                // goes on from the run's own words and answers without them.
+                messages: Vec::new(),
                 fired: changed,
                 first_output: outputs + 1,
             },

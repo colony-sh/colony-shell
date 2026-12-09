@@ -35,14 +35,14 @@
         "2025-12-16: Implemented for loops with optional 'in' clause",
         "2025-12-16: Implemented case/esac with pattern matching and terminators (;;, ;&, ;;&)",
         "2025-12-16: Implemented POSIX function definitions (name() and function keyword)",
-        "2025-12-16: Fixed precedence: Statement\u2192List\u2192Pipeline\u2192Simple/Compound",
+        "2025-12-16: Fixed precedence: Statement→List→Pipeline→Simple/Compound",
         "2025-12-16: COMPLETE - 28 tests passing (12 lexer + 16 parser)"
       ]
     },
     {
       "id": "F003",
       "name": "Expansion system",
-      "description": "Implement POSIX expansion order: tilde \u2192 parameter (all ${} forms) \u2192 command substitution \u2192 arithmetic \u2192 field splitting \u2192 pathname/glob \u2192 quote removal.",
+      "description": "Implement POSIX expansion order: tilde → parameter (all ${} forms) → command substitution → arithmetic → field splitting → pathname/glob → quote removal.",
       "status": "complete",
       "priority": 2,
       "dependencies": [
@@ -276,7 +276,7 @@
         "2025-12-17: TOTAL: 17 unit tests + 10 doc tests = 27 tests passing",
         "2025-12-17: PHASE 1 COMPLETE: API and notification infrastructure ready",
         "2025-12-17: FUTURE: Phase 2 would implement actual IPC server/client for pub/sub",
-        "2025-12-17: ENABLES: Shell \u2194 Terminal instant coordination foundation"
+        "2025-12-17: ENABLES: Shell ↔ Terminal instant coordination foundation"
       ]
     },
     {
@@ -346,7 +346,7 @@
         "2025-12-17: IMPLEMENTED: OpenAIProvider - ChatCompletions API (200 lines)",
         "2025-12-17: IMPLEMENTED: OllamaProvider - local models, free fallback (260 lines)",
         "2025-12-17: IMPLEMENTED: ModelRouter - auto-detection, health checks, runtime switching (280 lines)",
-        "2025-12-17: AUTO-DETECT ORDER: Anthropic \u2192 OpenAI \u2192 Ollama (local)",
+        "2025-12-17: AUTO-DETECT ORDER: Anthropic → OpenAI → Ollama (local)",
         "2025-12-17: ENV VARS: COLONY_MODEL_PROVIDER, COLONY_MODEL_NAME for override",
         "2025-12-17: REFACTORED: Agent to use ModelRouter (provider-agnostic)",
         "2025-12-17: CONVERSATION: Vec<Message> replaces ConversationBuilder (simpler, works across providers)",
@@ -479,7 +479,7 @@
         "2025-12-17: IMPLEMENTED: ColonyConfig with sections: agent, project, mcp, tools, completion",
         "2025-12-17: IMPLEMENTED: TrustManager with SHA256 hashing (direnv-style)",
         "2025-12-17: TRUST STORAGE: ~/.config/colony/trusted.toml",
-        "2025-12-17: TRUST WORKFLOW: Detect \u2192 Hash \u2192 Check \u2192 Prompt \u2192 Save",
+        "2025-12-17: TRUST WORKFLOW: Detect → Hash → Check → Prompt → Save",
         "2025-12-17: CHANGE DETECTION: Re-prompt when config content changes",
         "2025-12-17: IMPLEMENTED: Config discovery (walk up directory tree + ~/.colonyrc)",
         "2025-12-17: LAYERING: System config + project config merged",
@@ -494,7 +494,7 @@
     {
       "id": "F021",
       "name": "pest PEG Parser Migration",
-      "description": "Migrated to pure PEG parser using pest. Two-stage pipeline: pest (syntax) \u2192 AST builder. Pure PEG for all constructs except heredocs (minimal preprocessing). Achieves full POSIX compliance with declarative grammar, better error messages, and simpler architecture.",
+      "description": "Migrated to pure PEG parser using pest. Two-stage pipeline: pest (syntax) → AST builder. Pure PEG for all constructs except heredocs (minimal preprocessing). Achieves full POSIX compliance with declarative grammar, better error messages, and simpler architecture.",
       "status": "complete",
       "priority": 2,
       "dependencies": [
@@ -519,7 +519,7 @@
         "2025-12-16: COMMIT: Complete AST builders - pest pipeline functional",
         "2025-12-16: BREAKTHROUGH: Pure PEG approach works - F001 lexer NOT needed!",
         "2025-12-16: DISCOVERY: Grammar structure provides context (no mode stack required)",
-        "2025-12-16: VALIDATED: SimpleCommand\u2192Word vs Expression\u2192Identifier distinction works",
+        "2025-12-16: VALIDATED: SimpleCommand→Word vs Expression→Identifier distinction works",
         "2025-12-16: VALIDATED: Operator context from syntactic position (< redirect vs comparison)",
         "2025-12-16: COMPLETE: Enhanced grammar with Bareword, DoubleQuotedContent interpolation",
         "2025-12-16: COMPLETE: pest_api.rs public API (parse, parse_statement, parse_expression)",
@@ -585,7 +585,7 @@
         "2025-12-16: Recommended: Fork tree-sitter-bash as proven baseline",
         "2025-12-16: DECISION: Use standard tree-sitter with C parser (not rust-sitter)",
         "2025-12-16: RATIONALE: rust-sitter requires rewriting entire grammar in Rust (not practical)",
-        "2025-12-16: FIX: Changed grammar name 'bash' \u2192 'colony' and regenerated",
+        "2025-12-16: FIX: Changed grammar name 'bash' → 'colony' and regenerated",
         "2025-12-16: FIX: Updated scanner.c function names to match 'colony'",
         "2025-12-16: FIX: Enabled scanner.c compilation in build.rs",
         "2025-12-16: COMPLETE: Parser compiles and links successfully",
@@ -597,7 +597,7 @@
         "2025-12-16: ADDED Colony typed pipes (-> => ~>) to pipeline rule",
         "2025-12-16: VERIFIED: Bash grammar + typed pipes working perfectly",
         "2025-12-16: RELOCATED to crates/colony-tree-sitter (proper workspace member)",
-        "2025-12-16: COMPLETE: Standard tree-sitter approach (grammar.js \u2192 parser.c \u2192 FFI)",
+        "2025-12-16: COMPLETE: Standard tree-sitter approach (grammar.js → parser.c → FFI)",
         "2025-12-16: VALIDATED: 5 unit tests + 3 doc tests passing",
         "2025-12-16: FEATURES IMPLEMENTED: POSIX bash + typed pipes + var/const/setvar + types",
         "2025-12-16: MILESTONE: F022 COMPLETE at Phase 1 level (editor-ready)",
@@ -649,7 +649,7 @@
         "2025-12-17: PATTERN: Dependency injection via CommandExecutor callback (avoids circular deps)",
         "2025-12-17: INTEGRATED: command.rs, pipeline.rs, redirect.rs, builtins.rs, main.rs",
         "2025-12-17: TESTED: execute_and_capture tests passing, $(pwd) works manually",
-        "2025-12-17: VALIDATED: External command redirects working (/bin/echo > file) \u2705",
+        "2025-12-17: VALIDATED: External command redirects working (/bin/echo > file) ✅",
         "2025-12-17: KNOWN ISSUE: Builtin redirects not working (builtins run in-process)",
         "2025-12-17: KNOWN ISSUE: Some command sub forms need debugging ($(echo world))",
         "2025-12-17: ARCHITECTURE NOTE: Builtins need fd redirect support (bash temporarily redirects)",
@@ -659,8 +659,8 @@
         "2025-12-17: SOLUTION: Capture $(.) as raw string, parse during expansion (two-pass)",
         "2025-12-17: GRAMMAR: DollarCommandSubRaw = @{ \"$(\" ~ (!\")\" ~ ANY)* ~ \")\" }",
         "2025-12-17: AST: Added WordPart::CommandSubRaw(String) variant",
-        "2025-12-17: EXPANSION: parse_statement() \u2192 execute_and_capture() \u2192 trim newlines",
-        "2025-12-17: TESTED: echo hello $(echo world) \u2192 'hello world' \u2705",
+        "2025-12-17: EXPANSION: parse_statement() → execute_and_capture() → trim newlines",
+        "2025-12-17: TESTED: echo hello $(echo world) → 'hello world' ✅",
         "2025-12-17: RESULT: 18/20 tests passing (90%) - +5pp improvement!",
         "2025-12-17: MILESTONE: F023 90% COMPLETE!",
         "2025-12-17: REMAINING: pwd comparison (test harness), builtin redirects (architectural)",
@@ -669,19 +669,19 @@
         "2025-12-17: FEATURE: Implemented alias and unalias builtins (165 lines)",
         "2025-12-17: STORAGE: aliases HashMap in ExpansionContext",
         "2025-12-17: EXPANSION: Alias checked before builtins/external in execute_simple_command()",
-        "2025-12-17: TESTED: alias definition, listing, expansion, unalias \u2705",
+        "2025-12-17: TESTED: alias definition, listing, expansion, unalias ✅",
         "2025-12-17: VALIDATED: 18/20 tests maintained (90% POSIX compliance)",
         "2025-12-17: COMPLETE: F007 stub builtins (alias, unalias) now fully implemented",
         "2025-12-17: BREAKTHROUGH: Implemented builtin redirect support (148 lines)",
         "2025-12-17: ARCHITECTURE: BuiltinRedirectGuard with RAII save/restore pattern",
         "2025-12-17: TECHNIQUE: dup() saves FDs, apply redirects to shell, Drop restores",
         "2025-12-17: SAFETY: FDs restored even on panic/error (RAII guarantee)",
-        "2025-12-17: TESTED: echo hello > file && cat file \u2192 file created \u2705",
+        "2025-12-17: TESTED: echo hello > file && cat file → file created ✅",
         "2025-12-17: TEST FIX: Test 13 fixed by user (cd ~ instead of /tmp)",
         "2025-12-17: TEST FIX: Test 20 fixed with BuiltinRedirectGuard",
         "2025-12-17: RESULT FINAL: 20/20 tests passing (100%) - PERFECT SCORE!",
         "2025-12-17: MILESTONE: F023 100% COMPLETE!",
-        "2025-12-17: SESSION PROGRESSION: 85% \u2192 90% \u2192 95% \u2192 100%",
+        "2025-12-17: SESSION PROGRESSION: 85% → 90% → 95% → 100%",
         "2025-12-17: STATUS: COMPLETE - Full POSIX compliance for initial test suite validated",
         "2025-12-17: FUTURE: Expand with bash upstream tests from github.com/bminor/bash/tree/master/tests"
       ]
@@ -703,7 +703,7 @@
         "2025-12-17: IMPLEMENTED: InternalBuffer - line storage with timestamps (130 lines)",
         "2025-12-17: IMPLEMENTED: ContextChannel (fd 3) - add_text, lines, last, search, export",
         "2025-12-17: IMPLEMENTED: ChannelManager - registry with fd and alias resolution",
-        "2025-12-17: ALIASES: ctx/context \u2192 fd 3, llm \u2192 fd 4, tool \u2192 fd 5, trace \u2192 fd 6",
+        "2025-12-17: ALIASES: ctx/context → fd 3, llm → fd 4, tool → fd 5, trace → fd 6",
         "2025-12-17: WIRED: ChannelManager into Executor struct",
         "2025-12-17: CREATED: context builtin with subcommands (add, show, clear, show --last N)",
         "2025-12-17: REFACTORED: execute_builtin() signature to pass ChannelManager",
@@ -712,18 +712,18 @@
         "2025-12-17: TESTED: context clear - buffer cleared successfully",
         "2025-12-17: PHASE 1 COMPLETE: Builtins can read/write context channel",
         "2025-12-17: PHASE 2: Tuple space IPC for external commands",
-        "2025-12-17: ARCHITECTURE: prepare\u2192fork\u2192dup2\u2192exec\u2192pipe read\u2192tuple\u2192channel sync",
+        "2025-12-17: ARCHITECTURE: prepare→fork→dup2→exec→pipe read→tuple→channel sync",
         "2025-12-17: IMPLEMENTED: prepare_channel_redirects() - detects >&3-6, creates pipes (100 lines)",
         "2025-12-17: IMPLEMENTED: apply_channel_redirects_in_child() - dups write ends to fds",
         "2025-12-17: IMPLEMENTED: process_channel_writes() - reads pipes, emits tuples (60 lines)",
         "2025-12-17: IMPLEMENTED: sync_channels_from_tuple_space() - flushes tuples to channels",
         "2025-12-17: MODIFIED: ProcessHandle includes channel_pipes with take_channel_pipes()",
         "2025-12-17: MODIFIED: ChannelPipe uses Option<OwnedFd> for write_end (parent=None)",
-        "2025-12-17: FLOW: Child writes to >&3 \u2192 pipe \u2192 tuple ('channel_write', fd, content, ts)",
-        "2025-12-17: FLOW: Parent syncs: tuple \u2192 ChannelManager \u2192 ContextChannel buffer",
-        "2025-12-17: TESTED: /bin/echo 'data' >&3 && context show - captures and displays \u2713",
-        "2025-12-17: DEBUG LOGS: 'Captured 7 bytes', 'Wrote 7 bytes to channel 3', output appears \u2713",
-        "2025-12-17: WORKAROUND: Parser bug >&3 \u2192 File('3') not Fd(3) - handled in both functions",
+        "2025-12-17: FLOW: Child writes to >&3 → pipe → tuple ('channel_write', fd, content, ts)",
+        "2025-12-17: FLOW: Parent syncs: tuple → ChannelManager → ContextChannel buffer",
+        "2025-12-17: TESTED: /bin/echo 'data' >&3 && context show - captures and displays ✓",
+        "2025-12-17: DEBUG LOGS: 'Captured 7 bytes', 'Wrote 7 bytes to channel 3', output appears ✓",
+        "2025-12-17: WORKAROUND: Parser bug >&3 → File('3') not Fd(3) - handled in both functions",
         "2025-12-17: ADDED: chrono dependency for timestamps",
         "2025-12-17: PHASE 2 COMPLETE: External commands can write to channels!",
         "2025-12-17: F024 100% COMPLETE: Both builtins and external commands access channels",
@@ -886,7 +886,7 @@
     },
     {
       "id": "F029",
-      "name": "File Tree Protocol (Shell \u2194 Terminal)",
+      "name": "File Tree Protocol (Shell ↔ Terminal)",
       "description": "TreeProtocol for syncing file tree state between shell and terminal. TreeStateUpdate messages (Snapshot, NodeAdded, NodeRemoved, NodeModified). TreeUserAction messages (Navigate, Expand, Open, Delete, Rename, Create). Hybrid: OSC for small updates, side channel for bulk data.",
       "status": "complete",
       "priority": 5,
@@ -954,14 +954,14 @@
         "2025-12-19: ARCHITECTURE: Sequential index (0,1,2...) matches heredocs to content",
         "2025-12-19: TESTED: Manual execution works - 'cat <<EOF\\nline\\nEOF' outputs correctly",
         "2025-12-19: VALIDATED: All 89 parser tests passing",
-        "2025-12-19: RESULT: Heredoc content flows: preprocessor \u2192 HashMap \u2192 AST \u2192 executor",
-        "2025-12-19: PROGRESS: 0% \u2192 69% test pass rate (22/32 BATS tests)",
+        "2025-12-19: RESULT: Heredoc content flows: preprocessor → HashMap → AST → executor",
+        "2025-12-19: PROGRESS: 0% → 69% test pass rate (22/32 BATS tests)",
         "2025-12-19: FIXED: Quoted delimiter bug - SingleQuoted/DoubleQuoted WordPart handling",
         "2025-12-19: IMPLEMENTED: Variable expansion in heredocs ($var, ${var})",
         "2025-12-19: IMPLEMENTED: Strip tabs (<<-) functionality",
         "2025-12-19: FIXED: Heredoc in pipeline - apply_redirects before execve",
         "2025-12-19: REMAINING: 10 tests (multiple heredocs, command sub, backslash handling)",
-        "2025-12-19: PROGRESS: 72% \u2192 78% test pass rate (25/32 BATS tests, +6pp improvement)",
+        "2025-12-19: PROGRESS: 72% → 78% test pass rate (25/32 BATS tests, +6pp improvement)",
         "2025-12-19: FIXED: Empty assignment grammar (empty=;) - made Word optional in builder",
         "2025-12-19: IMPLEMENTED: Backslash-newline continuation in heredoc content",
         "2025-12-19: POSIX COMPLIANCE: \\<newline> joins lines (unquoted delimiters only)",
@@ -1271,7 +1271,7 @@
     {
       "id": "F054",
       "name": "Colony Cloud (Managed LLM Service)",
-      "description": "Managed LLM service wrapping AWS Bedrock. REST API (OpenAI-compatible) + native Rust SDK. Tiered subscriptions (Free/Pro/Enterprise), usage tracking, rate limiting, prompt caching. Includes Recipe Registry for sharing recipes/plugins/skills/bundles. SDK complete \u2014 server deferred.",
+      "description": "Managed LLM service wrapping AWS Bedrock. REST API (OpenAI-compatible) + native Rust SDK. Tiered subscriptions (Free/Pro/Enterprise), usage tracking, rate limiting, prompt caching. Includes Recipe Registry for sharing recipes/plugins/skills/bundles. SDK complete — server deferred.",
       "status": "paused",
       "priority": 6,
       "dependencies": [
@@ -1634,7 +1634,7 @@
     {
       "id": "F072",
       "name": "WASM Web Playground",
-      "description": "Browser-based Colony Shell playground compiled to WebAssembly. Interactive tutorial environment, shareable scripts, no install required. Uses wasm-bindgen for Rust\u2192WASM compilation.",
+      "description": "Browser-based Colony Shell playground compiled to WebAssembly. Interactive tutorial environment, shareable scripts, no install required. Uses wasm-bindgen for Rust→WASM compilation.",
       "status": "new",
       "priority": 7,
       "dependencies": [
@@ -1731,7 +1731,7 @@
         "F039"
       ],
       "notes": [
-        "2026-03-16: Split from F039 (complete). Edge case \u2014 rare in real-world shell scripts.",
+        "2026-03-16: Split from F039 (complete). Edge case — rare in real-world shell scripts.",
         "Root cause: preprocess_heredocs() runs before preprocess_line_continuations().",
         "Fix options: (a) reorder preprocessors, (b) add line continuation to heredoc.rs.",
         "Risk: reordering could affect other preprocessor interactions."
@@ -1747,10 +1747,10 @@
         "F039"
       ],
       "notes": [
-        "2026-03-16: Split from F039 (complete). Advanced feature \u2014 multiple FD heredocs are uncommon.",
+        "2026-03-16: Split from F039 (complete). Advanced feature — multiple FD heredocs are uncommon.",
         "Root cause: multiple pipe FDs with tokio async execution creates race condition.",
         "Fix options: (a) serialize heredoc pipe setup, (b) use select/epoll for coordination.",
-        "Risk: High \u2014 requires execution pipeline refactoring for FD management."
+        "Risk: High — requires execution pipeline refactoring for FD management."
       ]
     },
     {
@@ -1969,6 +1969,21 @@
       "notes": [
         "Opened 2026-11-13 from the review. Estimate: about half a day.",
         "Completed 2026-11-14: a run proposes a note with a NOTE: line; the proposal is an ask (keep | drop) that does not park the run. Only an AskAnswered 'keep' makes it a note (Agents fold); kept notes (at most 20) end every later prompt. Viewport shows proposals with keep/drop; agent notes / agent forget in the shell; ADE agents lists notes and proposals. 68_agent_notes 3/3"
+      ]
+    },
+    {
+      "id": "F096",
+      "name": "Agent controls and messages for the next run, over the ADE socket",
+      "description": "The ADE app can pause, resume and retire an agent, ask for a beat now, and leave messages its next run's prompt ends with. New events BeatRequested and MessageLeft; ADE methods pause, resume, retire, run, message; agent run and agent tell in the shell.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F093",
+        "F095"
+      ],
+      "notes": [
+        "Started 2026-12-08: asked by the human from the ADE app (option 2 of 3: controls plus a message box; live mid-run messages left for later)",
+        "Completed 2026-12-08: colony-exec lib 587, BATS 61+64+67+68+69 24/24, clippy clean"
       ]
     }
   ]
