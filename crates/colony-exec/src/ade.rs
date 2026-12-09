@@ -14,10 +14,13 @@
 //! | Method | Params | Result |
 //! |---|---|---|
 //! | `hello` | | `{protocol, pid, viewport}` |
-//! | `agents` | | every agent: `{name, state, every_secs, next_beat, runs, image, grants, open_asks, notes, proposed_notes}` |
+//! | `agents` | | every agent: `{name, state, every_secs, next_beat, runs, image, grants, open_asks, notes, proposed_notes, messages}` |
 //! | `feed` | | what the viewport shows: `{needs_you, feed}` |
 //! | `open` | `{address}` | `{text}` for an output or diff, else `{json}` |
 //! | `answer` | `{ask, answer}` | `{seq}`; the log names the answer's actor `ade`. A proposed note's address takes `keep` or `drop` |
+//! | `pause`, `resume`, `retire` | `{agent}` | `{seq}`, as `agent pause|resume|retire` |
+//! | `run` | `{agent}` | `{seq}`; a sleeping agent's next beat fires now |
+//! | `message` | `{agent, message}` | `{seq}`; its next run's prompt ends with the message |
 //! | `subscribe` | `{after?}` | `{subscribed: true}`, then `{"id", "event": {...}}` for every event after `after` (default: the newest), as it is appended, until the connection closes |
 //!
 //! A connection that subscribes sends nothing more; open another for requests.
@@ -30,7 +33,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::agents::{answer_ask, Agents};
+use crate::agents::{answer_ask, leave_message, request_beat, set_state, AgentState, Agents};
 use crate::viewport::{event_json, read_feed, resolve, Resolved};
 
 /// The version of the protocol above.
@@ -175,6 +178,7 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
                             "open_asks": a.open_asks().map(|q| q.address.clone()).collect::<Vec<_>>(),
                             "notes": a.notes,
                             "proposed_notes": a.proposed.iter().map(|p| json!({"address": p.address, "note": p.question})).collect::<Vec<_>>(),
+                            "messages": a.messages,
                         })
                     })
                     .collect(),
@@ -198,6 +202,18 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
             let seq = answer_ask(log, "ade", text("ask")?, text("answer")?)?;
             Ok(json!({ "seq": seq }))
         }
+        "pause" | "resume" | "retire" => {
+            let to = match method {
+                "pause" => AgentState::Paused,
+                "resume" => AgentState::Sleeping,
+                _ => AgentState::Retired,
+            };
+            Ok(json!({ "seq": set_state(log, "ade", text("agent")?, to)? }))
+        }
+        "run" => Ok(json!({ "seq": request_beat(log, "ade", text("agent")?)? })),
+        "message" => Ok(json!({
+            "seq": leave_message(log, "ade", text("agent")?, text("message")?)?
+        })),
         "" => Err("missing method".to_string()),
         other => Err(format!("unknown method '{other}'")),
     }
@@ -260,6 +276,15 @@ mod tests {
         assert!(handle(&log, "nope", &Value::Null)
             .unwrap_err()
             .contains("unknown method"));
+        for method in ["pause", "resume", "retire", "run", "message"] {
+            assert_eq!(
+                handle(&log, method, &json!({"agent": "x", "message": "hi"})).unwrap_err(),
+                "no agent named x"
+            );
+        }
+        assert!(handle(&log, "run", &json!({}))
+            .unwrap_err()
+            .contains("needs a string 'agent'"));
         assert!(handle(&log, "open", &json!({}))
             .unwrap_err()
             .contains("'address'"));

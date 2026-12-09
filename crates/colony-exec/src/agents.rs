@@ -57,6 +57,10 @@ pub const RUN_RESUMED: &str = "RunResumed";
 /// Event: a kept note was dropped. Subject: the agent. Actor: who dropped it.
 /// Data: `{note}`, its text.
 pub const NOTE_FORGOTTEN: &str = "NoteForgotten";
+/// You asked for a beat now. Subject: the agent. The daemon fires it if the agent sleeps.
+pub const BEAT_REQUESTED: &str = "BeatRequested";
+/// You left a message for the agent's next run. Subject: the agent. Data: `{message}`.
+pub const MESSAGE_LEFT: &str = "MessageLeft";
 
 /// The answers a note proposal takes.
 pub const KEEP: &str = "keep";
@@ -131,6 +135,8 @@ const NOTES_PROPOSED_MAX: usize = 3;
 const NOTE_MAX: usize = 500;
 /// Most notes an agent keeps. A keep past it is refused until one is forgotten.
 pub const NOTES_KEPT_MAX: usize = 20;
+/// Most messages waiting for one agent's next run.
+pub const MESSAGES_MAX: usize = 5;
 
 impl Report {
     /// The report for a run's model text. `missed` marks a run that did not finish.
@@ -329,6 +335,10 @@ pub struct AgentRecord {
     pub notes: Vec<String>,
     /// Notes its runs proposed that nobody has kept or dropped yet.
     pub proposed: Vec<Ask>,
+    /// When a beat was last asked for, Unix ms.
+    pub requested_ms: Option<i64>,
+    /// Messages its next run starts with, oldest first. A run that starts takes them all.
+    pub messages: Vec<String>,
 }
 
 impl AgentRecord {
@@ -364,11 +374,11 @@ impl AgentRecord {
             return None;
         }
         let every = i64::try_from(self.spec.every_secs.saturating_mul(1000)).unwrap_or(i64::MAX);
-        Some(
-            self.last_fired_ms
-                .unwrap_or(self.created_ms)
-                .saturating_add(every),
-        )
+        let last = self.last_fired_ms.unwrap_or(self.created_ms);
+        let scheduled = last.saturating_add(every);
+        // A beat asked for since the last one fires at once.
+        let asked = self.requested_ms.filter(|&at| at >= last);
+        Some(asked.map_or(scheduled, |at| at.min(scheduled)))
     }
 }
 
@@ -421,6 +431,8 @@ impl Agents {
                     answers: BTreeMap::new(),
                     notes: Vec::new(),
                     proposed: Vec::new(),
+                    requested_ms: None,
+                    messages: Vec::new(),
                 });
             }
             (AGENT_STATE_CHANGED, Scope::Agent(name)) => {
@@ -432,6 +444,10 @@ impl Agents {
                 };
                 if agent.state == from {
                     agent.state = to;
+                    // A beat starting takes the messages left for it.
+                    if (from, to) == (AgentState::Sleeping, AgentState::Running) {
+                        agent.messages.clear();
+                    }
                 }
             }
             (HEARTBEAT_FIRED, Scope::Run { agent, .. }) => {
@@ -488,6 +504,18 @@ impl Agents {
                             by: ev.actor.clone(),
                             at_ms: ev.at_ms,
                         });
+                }
+            }
+            (BEAT_REQUESTED, Scope::Agent(name)) => {
+                if let Some(agent) = self.by_name.get_mut(&name) {
+                    agent.requested_ms = Some(ev.at_ms);
+                }
+            }
+            (MESSAGE_LEFT, Scope::Agent(name)) => {
+                if let (Some(agent), Some(message)) =
+                    (self.by_name.get_mut(&name), ev.data["message"].as_str())
+                {
+                    agent.messages.push(message.to_string());
                 }
             }
             (NOTE_FORGOTTEN, Scope::Agent(name)) => {
@@ -640,6 +668,112 @@ pub fn notes_prompt(notes: &[String]) -> String {
     out
 }
 
+/// The section a run's prompt ends with for the messages left for it, or nothing.
+pub fn messages_prompt(messages: &[String]) -> String {
+    if messages.is_empty() {
+        return String::new();
+    }
+    let mut out = "\n\n## Messages from your human\n\nYour human left these for this run, \
+                   oldest first, one JSON string each. Do what they ask in this run, within \
+                   your charter and limits.\n"
+        .to_string();
+    for message in messages {
+        out.push_str(&format!(
+            "\n- {}",
+            serde_json::Value::from(message.as_str())
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+/// Move an agent to `to`: pause from sleeping, running or parked; resume (to sleeping)
+/// from paused; retire from anything but retired. Returns the change's event.
+pub fn set_state(log: &EventLog, actor: &str, name: &str, to: AgentState) -> Result<i64, String> {
+    let agents = Agents::from_log(log)?;
+    let agent = agents
+        .get(name)
+        .ok_or_else(|| format!("no agent named {name}"))?;
+    let from = agent.state;
+    let allowed = match to {
+        AgentState::Paused => matches!(
+            from,
+            AgentState::Sleeping | AgentState::Running | AgentState::Parked
+        ),
+        AgentState::Sleeping => from == AgentState::Paused,
+        AgentState::Retired => from != AgentState::Retired,
+        _ => false,
+    };
+    if !allowed {
+        return Err(format!("{name} is {from}"));
+    }
+    log.append(
+        actor,
+        AGENT_STATE_CHANGED,
+        Some(&agent.address()),
+        None,
+        serde_json::json!({ "from": from, "to": to }),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Ask for a beat now. The agent must be sleeping; the daemon fires it.
+pub fn request_beat(log: &EventLog, actor: &str, name: &str) -> Result<i64, String> {
+    let agents = Agents::from_log(log)?;
+    let agent = agents
+        .get(name)
+        .ok_or_else(|| format!("no agent named {name}"))?;
+    if agent.state != AgentState::Sleeping {
+        return Err(format!("{name} is {}", agent.state));
+    }
+    log.append(
+        actor,
+        BEAT_REQUESTED,
+        Some(&agent.address()),
+        None,
+        serde_json::json!({}),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Leave a message for the agent's next run.
+pub fn leave_message(
+    log: &EventLog,
+    actor: &str,
+    name: &str,
+    message: &str,
+) -> Result<i64, String> {
+    let agents = Agents::from_log(log)?;
+    let agent = agents
+        .get(name)
+        .ok_or_else(|| format!("no agent named {name}"))?;
+    if agent.state == AgentState::Retired {
+        return Err(format!("{name} is retired"));
+    }
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("the message is empty".to_string());
+    }
+    if message.chars().count() > ANSWER_MAX {
+        return Err(format!(
+            "the message is longer than {ANSWER_MAX} characters"
+        ));
+    }
+    if agent.messages.len() >= MESSAGES_MAX {
+        return Err(format!(
+            "{name} has {MESSAGES_MAX} messages waiting for its next run already"
+        ));
+    }
+    log.append(
+        actor,
+        MESSAGE_LEFT,
+        Some(&agent.address()),
+        None,
+        serde_json::json!({ "message": message }),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Tokens the agent's answered beats used since the start of today (UTC).
 pub fn tokens_today(log: &EventLog, name: &str) -> Result<u64, String> {
     let midnight = chrono::Utc::now()
@@ -706,8 +840,8 @@ pub fn local_time(ms: i64) -> String {
 
 /// The `agent` subcommands this module handles. The REPL's own (`status`, `model`, ...)
 /// drive the chat agent and never reach here.
-pub const SUBCOMMANDS: [&str; 9] = [
-    "new", "list", "pause", "resume", "retire", "answer", "notes", "forget", "help",
+pub const SUBCOMMANDS: [&str; 11] = [
+    "new", "list", "pause", "resume", "retire", "run", "tell", "answer", "notes", "forget", "help",
 ];
 
 /// `agent new|list|pause|resume|retire`. `actor` is who the log records.
@@ -722,6 +856,8 @@ pub fn builtin_agent(args: &[String], actor: &str, cwd: &Path) -> BuiltinResult 
             "pause" => change_state(&log, rest, actor, AgentState::Paused),
             "resume" => change_state(&log, rest, actor, AgentState::Sleeping),
             "retire" => change_state(&log, rest, actor, AgentState::Retired),
+            "run" => cmd_run(&log, rest, actor),
+            "tell" => cmd_tell(&log, rest, actor),
             "answer" => cmd_answer(&log, rest, actor),
             "notes" => cmd_notes(&log, rest),
             "forget" => cmd_forget(&log, rest, actor),
@@ -751,10 +887,31 @@ fn print_help() {
     println!("agent list                     every agent, its state and its next beat");
     println!("agent pause|resume <name>      stop and restart its heartbeat");
     println!("agent retire <name>            stop it for good; the name stays taken");
+    println!("agent run <name>               fire its next beat now (it must be sleeping)");
+    println!("agent tell <name> <message>    leave a message its next run starts with");
     println!("agent answer <name> <answer>   answer its next open ask (its run goes on), else");
     println!("                               keep or drop its next proposed note");
     println!("agent notes <name>             the notes it keeps and the ones it proposed");
     println!("agent forget <name> <n>        drop kept note n (as agent notes numbers them)");
+}
+
+fn cmd_run(log: &EventLog, args: &[String], actor: &str) -> Result<(), String> {
+    let [name] = args else {
+        return Err("usage: agent run <name>".to_string());
+    };
+    request_beat(log, actor, name)?;
+    crate::events::ensure_daemon()?;
+    println!("{}: beat asked for", agent_address(name));
+    Ok(())
+}
+
+fn cmd_tell(log: &EventLog, args: &[String], actor: &str) -> Result<(), String> {
+    let [name, words @ ..] = args else {
+        return Err("usage: agent tell <name> <message>".to_string());
+    };
+    leave_message(log, actor, name, &words.join(" "))?;
+    println!("{}: message left for its next run", agent_address(name));
+    Ok(())
 }
 
 fn cmd_answer(log: &EventLog, args: &[String], actor: &str) -> Result<(), String> {
@@ -952,36 +1109,11 @@ fn change_state(
     let [name] = args else {
         return Err("usage: agent pause|resume|retire <name>".to_string());
     };
-    let agents = Agents::from_log(log)?;
-    let agent = agents
-        .get(name)
-        .ok_or_else(|| format!("no agent named {name}"))?;
-    let from = agent.state;
-    let allowed = match to {
-        AgentState::Paused => matches!(
-            from,
-            AgentState::Sleeping | AgentState::Running | AgentState::Parked
-        ),
-        AgentState::Sleeping => from == AgentState::Paused,
-        AgentState::Retired => from != AgentState::Retired,
-        _ => false,
-    };
-    if !allowed {
-        return Err(format!("{name} is {from}"));
-    }
-    let data = serde_json::json!({ "from": from, "to": to });
-    log.append(
-        actor,
-        AGENT_STATE_CHANGED,
-        Some(&agent.address()),
-        None,
-        data,
-    )
-    .map_err(|e| e.to_string())?;
+    set_state(log, actor, name, to)?;
     if to == AgentState::Sleeping {
         crate::events::ensure_daemon()?;
     }
-    println!("{}: {to}", agent.address());
+    println!("{}: {to}", agent_address(name));
     Ok(())
 }
 
@@ -1449,5 +1581,102 @@ mod tests {
         assert!(err.contains("forget one first"), "{err}");
         answer_ask(&log, "t", &addrs[NOTES_KEPT_MAX], "drop").unwrap();
         assert_eq!(agent(&log).notes.len(), NOTES_KEPT_MAX);
+    }
+
+    #[test]
+    fn a_requested_beat_is_due_now_and_only_until_the_next_beat() {
+        let (log, _d) = log();
+        let created = log
+            .append(
+                "t",
+                AGENT_CREATED,
+                Some(&agent_address("a")),
+                None,
+                serde_json::to_value(spec()).unwrap(),
+            )
+            .unwrap();
+        let _ = created;
+        let due = |log: &EventLog| agent_in(log).next_beat_ms().unwrap();
+        let before = due(&log);
+        let seq = request_beat(&log, "t", "a").unwrap();
+        let asked = log.after(seq - 1, 1).unwrap()[0].at_ms;
+        assert_eq!(due(&log), asked.min(before));
+        assert!(due(&log) < before);
+        // The beat fires: the request is spent, and the next beat is an interval away.
+        log.append(
+            "t",
+            HEARTBEAT_FIRED,
+            Some(&run_address("a", 1)),
+            None,
+            json!({"beat": 1}),
+        )
+        .unwrap();
+        let fired = agent_in(&log).last_fired_ms.unwrap();
+        assert_eq!(due(&log), fired + 60_000);
+        // Only a sleeping agent takes a request.
+        state(&log, AgentState::Sleeping, AgentState::Paused);
+        assert_eq!(request_beat(&log, "t", "a").unwrap_err(), "a is paused");
+    }
+
+    #[test]
+    fn messages_wait_for_the_next_beat_and_it_takes_them_all() {
+        let (log, _d) = log();
+        log.append(
+            "t",
+            AGENT_CREATED,
+            Some(&agent_address("a")),
+            None,
+            serde_json::to_value(spec()).unwrap(),
+        )
+        .unwrap();
+        leave_message(&log, "t", "a", "  look at GitHub first ").unwrap();
+        leave_message(&log, "t", "a", "skip Brave").unwrap();
+        assert_eq!(
+            agent_in(&log).messages,
+            ["look at GitHub first", "skip Brave"]
+        );
+        assert!(messages_prompt(&agent_in(&log).messages).contains("\"skip Brave\""));
+        assert_eq!(
+            leave_message(&log, "t", "a", " ").unwrap_err(),
+            "the message is empty"
+        );
+        for n in 2..MESSAGES_MAX {
+            leave_message(&log, "t", "a", &format!("m{n}")).unwrap();
+        }
+        assert!(leave_message(&log, "t", "a", "one more").is_err());
+        // A paused agent keeps them; the beat that starts takes them.
+        state(&log, AgentState::Sleeping, AgentState::Paused);
+        assert_eq!(agent_in(&log).messages.len(), MESSAGES_MAX);
+        state(&log, AgentState::Paused, AgentState::Sleeping);
+        state(&log, AgentState::Sleeping, AgentState::Running);
+        assert!(agent_in(&log).messages.is_empty());
+        assert_eq!(messages_prompt(&[]), "");
+    }
+
+    #[test]
+    fn set_state_moves_only_along_the_lifecycle() {
+        let (log, _d) = log();
+        log.append(
+            "t",
+            AGENT_CREATED,
+            Some(&agent_address("a")),
+            None,
+            serde_json::to_value(spec()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            set_state(&log, "ade", "a", AgentState::Sleeping).unwrap_err(),
+            "a is sleeping"
+        );
+        set_state(&log, "ade", "a", AgentState::Paused).unwrap();
+        set_state(&log, "ade", "a", AgentState::Sleeping).unwrap();
+        set_state(&log, "ade", "a", AgentState::Retired).unwrap();
+        assert_eq!(agent_in(&log).state, AgentState::Retired);
+        assert!(leave_message(&log, "t", "a", "hi").is_err());
+        assert!(set_state(&log, "ade", "b", AgentState::Paused).is_err());
+    }
+
+    fn agent_in(log: &EventLog) -> AgentRecord {
+        Agents::from_log(log).unwrap().get("a").unwrap().clone()
     }
 }

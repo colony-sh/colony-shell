@@ -487,6 +487,7 @@ impl Heartbeats {
         let before = self.resuming.len();
         self.resuming.retain(|_, task| !task.is_finished());
         let mut changed = self.resuming.len() != before;
+        let mut asked = Vec::new();
         loop {
             let page = match log.after(self.seq, 1000) {
                 Ok(page) => page,
@@ -500,6 +501,9 @@ impl Heartbeats {
             for ev in &page {
                 heartbeat::apply(&mut self.wanted, ev);
                 self.agents.apply(ev);
+                if ev.kind == agents::BEAT_REQUESTED {
+                    asked.extend(ev.subject.clone());
+                }
                 changed |= matches!(
                     ev.kind.as_str(),
                     heartbeat::HEARTBEAT_SET
@@ -508,6 +512,19 @@ impl Heartbeats {
                         | agents::AGENT_STATE_CHANGED
                         | agents::ASK_ANSWERED
                 );
+            }
+        }
+        // A requested beat: restart a sleeping agent's scheduler, so its first tick is the
+        // next beat, which is now. A running one keeps its scheduler.
+        for subject in asked {
+            let sleeping = self
+                .agents
+                .iter()
+                .find(|a| a.address().to_string() == subject)
+                .filter(|a| a.state == AgentState::Sleeping);
+            if let Some(scheduler) = sleeping.and_then(|a| self.agents_running.remove(&a.name)) {
+                let _ = scheduler.stop();
+                changed = true;
             }
         }
         if changed {
