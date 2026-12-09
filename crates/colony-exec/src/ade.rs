@@ -18,7 +18,7 @@
 //! | `feed` | | what the viewport shows: `{needs_you, feed}` |
 //! | `open` | `{address}` | `{text}` for an output or diff, else `{json}` |
 //! | `answer` | `{ask, answer}` | `{seq}`; the log names the answer's actor `ade`. A proposed note's address takes `keep` or `drop` |
-//! | `pause`, `resume`, `retire` | `{agent}` | `{seq}`, as `agent pause|resume|retire` |
+//! | `pause`, `resume`, `retire` | `{agent}` | `{seq}`, as the shell's `agent pause`, `agent resume` and `agent retire` |
 //! | `run` | `{agent}` | `{seq}`; a sleeping agent's next beat fires now |
 //! | `message` | `{agent, message}` | `{seq}`; its next run's prompt ends with the message |
 //! | `subscribe` | `{after?}` | `{subscribed: true}`, then `{"id", "event": {...}}` for every event after `after` (default: the newest), as it is appended, until the connection closes |

@@ -378,12 +378,9 @@ fn execute_command_in_child_blocking(
         .map(|(k, v)| CString::new(format!("{}={}", k, v).as_bytes()).unwrap())
         .collect();
 
-    // Exec - this replaces the current process
-    execve(&c_program, &c_args, &c_env)
-        .map_err(|e| crate::ExecutionError::IoError(std::io::Error::other(e)))?;
-
-    // Never reached
-    unreachable!()
+    // Exec replaces the current process, so it only ever returns an error.
+    let err = execve(&c_program, &c_args, &c_env).unwrap_err();
+    Err(crate::ExecutionError::IoError(std::io::Error::other(err)))
 }
 
 fn execute_pipeline_in_child_blocking(
