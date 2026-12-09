@@ -335,7 +335,7 @@ pub struct AgentRecord {
     pub notes: Vec<String>,
     /// Notes its runs proposed that nobody has kept or dropped yet.
     pub proposed: Vec<Ask>,
-    /// When a beat was last asked for, Unix ms.
+    /// When a beat was asked for since the last one fired, Unix ms. A beat firing spends it.
     pub requested_ms: Option<i64>,
     /// Messages its next run starts with, oldest first. A run that starts takes them all.
     pub messages: Vec<String>,
@@ -377,8 +377,7 @@ impl AgentRecord {
         let last = self.last_fired_ms.unwrap_or(self.created_ms);
         let scheduled = last.saturating_add(every);
         // A beat asked for since the last one fires at once.
-        let asked = self.requested_ms.filter(|&at| at >= last);
-        Some(asked.map_or(scheduled, |at| at.min(scheduled)))
+        Some(self.requested_ms.map_or(scheduled, |at| at.min(scheduled)))
     }
 }
 
@@ -454,6 +453,8 @@ impl Agents {
                 if let Some(agent) = self.by_name.get_mut(&agent) {
                     agent.runs += 1;
                     agent.last_fired_ms = Some(ev.at_ms);
+                    // By log order, not time: a request in the same millisecond is spent too.
+                    agent.requested_ms = None;
                 }
             }
             // A resumed run counts as a beat for the schedule: the beats skipped while it
@@ -461,6 +462,7 @@ impl Agents {
             (RUN_RESUMED, Scope::Run { agent, .. }) => {
                 if let Some(agent) = self.by_name.get_mut(&agent) {
                     agent.last_fired_ms = Some(ev.at_ms);
+                    agent.requested_ms = None;
                 }
             }
             (REPORT_POSTED, Scope::Run { agent, .. }) => {
@@ -1674,6 +1676,35 @@ mod tests {
         assert_eq!(agent_in(&log).state, AgentState::Retired);
         assert!(leave_message(&log, "t", "a", "hi").is_err());
         assert!(set_state(&log, "ade", "b", AgentState::Paused).is_err());
+    }
+
+    #[test]
+    fn a_beat_in_the_same_millisecond_as_the_request_spends_it() {
+        let ev = |seq, kind: &str, subject: Address, data| Event {
+            seq,
+            at_ms: 1_000,
+            actor: "t".into(),
+            cause: None,
+            kind: kind.into(),
+            subject: Some(subject.to_string()),
+            data,
+        };
+        let mut agents = Agents::default();
+        agents.apply(&ev(
+            1,
+            AGENT_CREATED,
+            agent_address("a"),
+            serde_json::to_value(spec()).unwrap(),
+        ));
+        agents.apply(&ev(2, BEAT_REQUESTED, agent_address("a"), json!({})));
+        assert_eq!(agents.get("a").unwrap().next_beat_ms(), Some(1_000));
+        agents.apply(&ev(
+            3,
+            HEARTBEAT_FIRED,
+            run_address("a", 1),
+            json!({"beat": 1}),
+        ));
+        assert_eq!(agents.get("a").unwrap().next_beat_ms(), Some(61_000));
     }
 
     fn agent_in(log: &EventLog) -> AgentRecord {
