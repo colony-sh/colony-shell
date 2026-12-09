@@ -33,7 +33,8 @@ use colony_exec::heartbeat::{
 const CONTINUE: &str = "Continue the checklist using the tool results above. \
                         Finish with one PASS, WARN or ALERT line per item.";
 
-/// Install [`run`] as the agent callback for every heartbeat scheduler in this process.
+/// Install this module's `run` as the agent callback for every heartbeat scheduler in this
+/// process.
 pub fn install() {
     set_default_agent_callback(Arc::new(run));
 }

@@ -124,6 +124,10 @@ jobs:
           name: target-cache
           path: target
 
+      # upload-artifact drops the execute bit, and cargo runs these build scripts again.
+      - name: Restore execute bits
+        run: find target -type f -name 'build[-_]script[-_]*' ! -name '*.d' -exec chmod +x {} +
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -161,6 +165,10 @@ jobs:
         with:
           name: target-cache
           path: target
+
+      # upload-artifact drops the execute bit, and cargo runs these build scripts again.
+      - name: Restore execute bits
+        run: find target -type f -name 'build[-_]script[-_]*' ! -name '*.d' -exec chmod +x {} +
 
       - name: Check documentation
         run: cargo doc --workspace --no-deps --all-features
