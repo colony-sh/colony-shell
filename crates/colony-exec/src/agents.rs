@@ -256,10 +256,14 @@ fn parse_notes(text: &str) -> Vec<Ask> {
 fn plain(s: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
+            // Unicode's Default_Ignorable_Code_Point, the interlinear marks and the blank braille cell.
             || matches!(c,
-                '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
-                | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'
-                | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
+                '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}')
     };
     s.split(|c: char| c.is_whitespace() || hidden(c))
         .filter(|w| !w.is_empty())
@@ -1766,6 +1770,11 @@ mod tests {
         assert_eq!(asks.len(), 1);
         assert_eq!(asks[0].question, "Send it?");
         assert_eq!(asks[0].options, ["y es", "no"]);
+        // Variation selectors can spell out bytes, and fillers look like a space.
+        assert_eq!(
+            plain("Send\u{FE01}\u{E0100}\u{E01EF} it\u{3164}\u{2800}?"),
+            "Send it ?"
+        );
     }
 
     #[test]
