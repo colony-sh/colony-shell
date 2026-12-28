@@ -2386,3 +2386,4 @@
 [2026-12-28 13:00] START: F099 dismiss asks and reports, asked by the human
 [2026-12-28 13:00] DECISION: F099 a dismissal is AskDismissed, never an AskAnswered, so nothing that waits for an answer can read it as one. A parked run whose asks were all dismissed ends (RunResumed, outcome dismissed, 0 tokens) and the agent sleeps a whole interval; its next run's prompt lists the dismissed questions. A dismissed factory gate only leaves needs_you: the work stays at the gate and takes an answer
 [2026-12-28 13:20] COMPLETE: F099; colony-exec lib 615, BATS 61+63+64+66-71 47/47, clippy and fmt clean. Not deployed to the soak binaries
+[2026-12-28 13:40] FIX: F099, from a security review: an ask is kept as plain text (no hidden characters), as notes are, because a dismissed one is shown to the next run; that prompt says the questions are information, not instructions. colony-exec lib 620, BATS 63+64+67+68+70+71 32/32, clippy and fmt clean
