@@ -4,7 +4,7 @@
 //! Each of its turns is a job in a container that holds a copy of the factory's state. It
 //! hands back one JSON file, and the daemon checks every part of it. On its own it only
 //! answers, stages work (which waits for you anyway) and draws dashboards, whose figures the
-//! daemon counts ([`facts`]). Anything else is a list of actions that happen when you say
+//! daemon counts (`facts`). Anything else is a list of actions that happen when you say
 //! yes. Plans and merges are not among them: those questions are only ever yours.
 
 use std::path::{Path, PathBuf};
@@ -154,7 +154,7 @@ pub struct Block {
     /// What its figures are, when they are not counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<Unit>,
-    /// One SELECT over the tables in [`facts`].
+    /// One SELECT over the tables in `facts`.
     pub sql: String,
 }
 

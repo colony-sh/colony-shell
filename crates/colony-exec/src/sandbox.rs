@@ -321,7 +321,7 @@ impl Sandbox {
     }
 
     /// Run a command line in `/work` through Colony's shell. Returns its exit code (124: it
-    /// ran past [`CHECK_SECS`]) and the end of what it printed.
+    /// ran past `CHECK_SECS`) and the end of what it printed.
     pub fn check(&self, command: &str) -> Result<(i32, String), String> {
         let (code, out) = self.bash(
             &format!(
