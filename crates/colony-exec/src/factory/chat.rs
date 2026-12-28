@@ -14,7 +14,7 @@ use colony_tuple::{Address, Event, EventLog, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::line::{cut, job, COORDINATOR};
+use super::line::{cut, hosts, job, COORDINATOR};
 use super::{
     facts, file, work_dir, Export, Filing, Item, State, Work, DROP, RETRY, REVISE, START, TITLE_MAX,
 };
@@ -45,6 +45,8 @@ const STAGE_MAX: usize = 5;
 const ACTIONS_MAX: usize = 12;
 const BLOCKS_MAX: usize = 12;
 const DIRECTION_MAX: usize = 500;
+/// Most of a brief shown with the action that starts it.
+const DETAIL_MAX: usize = 1000;
 
 /// What one message holds.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -75,6 +77,10 @@ pub struct Said {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Proposed {
     text: String,
+    /// What starting work hands to the planner. The coordinator or the scout wrote it, from
+    /// text others may have written, so you see it before you say yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
     action: Action,
 }
 
@@ -293,7 +299,7 @@ pub fn decide(log: &EventLog, actor: &str, id: i64, yes: bool) -> Result<Vec<Str
     }
     let mut results = Vec::new();
     if yes {
-        for Proposed { text, action } in &message.said.actions {
+        for Proposed { text, action, .. } in &message.said.actions {
             // Each sees what the one before it did.
             let done = Work::from_log(log).and_then(|work| action.run(log, actor, &work));
             results.push(match done {
@@ -469,7 +475,24 @@ impl Action {
                 format!("End the direction: {}", direction.text)
             }
         };
-        Ok(Proposed { text, action: self })
+        let detail = match &self {
+            Self::Start { work: id } => work.get(*id).map(|item| {
+                let Filing { repo, brief, .. } = &item.filing;
+                let left = brief.chars().count().saturating_sub(DETAIL_MAX);
+                let mut shown: String = brief.chars().take(DETAIL_MAX).collect();
+                if left > 0 {
+                    shown.push_str(&format!("… and {left} more characters, in its details"));
+                }
+                let place = facts::short(repo);
+                format!("In {place}. {} Brief: {shown}", hosts(&item.filing))
+            }),
+            _ => None,
+        };
+        Ok(Proposed {
+            text,
+            detail,
+            action: self,
+        })
     }
 
     /// Do it, as whoever said yes.
@@ -479,6 +502,11 @@ impl Action {
         let answer = |id: u64, answer: &str| {
             let ask = work.get(id).and_then(Item::open_ask);
             let ask = ask.ok_or_else(|| format!("#{id} is not waiting on you"))?;
+            // A question that takes words would read "drop" as what to change, and start the work.
+            let word = answer.split(':').next().unwrap_or_default();
+            if !ask.options.iter().any(|o| o == word) {
+                return Err(format!("#{id} is asking for your words"));
+            }
             let address: Address = ask.address.parse().map_err(|_| "bad address".to_string())?;
             super::answer(log, actor, id, &address, answer)
         };

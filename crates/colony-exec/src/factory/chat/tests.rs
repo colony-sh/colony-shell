@@ -51,7 +51,7 @@ fn it_stages_on_its_own_and_the_rest_waits_for_a_yes() {
         &log,
         reply(json!({
             "say": "ok",
-            "stage": [{ "title": "New", "repo": "repo", "start": true }, { "title": "Else", "repo": "/etc" }],
+            "stage": [{ "title": "New", "brief": "x".repeat(1010), "repo": "repo", "start": true }, { "title": "Else", "repo": "/etc" }],
             "do": [
                 { "do": "start", "work": 1 }, { "do": "start", "work": 2 }, { "do": "drop", "work": 2 },
                 { "do": "revise", "work": 2, "what": "x" }, { "do": "approve", "work": 2 },
@@ -77,6 +77,17 @@ fn it_stages_on_its_own_and_the_rest_waits_for_a_yes() {
             "Standing direction: Only bugs"
         ]
     );
+    // What starting it hands on is there to read, and says when it is cut.
+    let detail = said.actions[0].detail.as_deref().unwrap();
+    assert!(
+        detail.starts_with("In repo. The container reaches no hosts. Brief: xxx"),
+        "{detail}"
+    );
+    assert!(
+        detail.ends_with("… and 10 more characters, in its details"),
+        "{detail}"
+    );
+    assert!(said.actions[2].detail.is_none());
     assert_eq!(said.notes.len(), 6, "{:?}", said.notes);
 
     post(&log, 7, said).unwrap();
@@ -157,6 +168,9 @@ fn a_dashboard_only_reads_the_facts() {
         "PRAGMA database_list".to_string(),
         format!("ATTACH '{}' AS o", outside.display()),
         "SELECT * FROM sqlite_master; DROP TABLE work".to_string(),
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 90) \
+         SELECT printf('%.*c', 60000, 'x') FROM n"
+            .to_string(),
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT MAX(i) FROM n"
             .to_string(),
     ] {
@@ -167,6 +181,9 @@ fn a_dashboard_only_reads_the_facts() {
             "{bad}: {result}"
         );
     }
+    // A value over the limit is never made.
+    let huge = ask(None, "SELECT printf('%.*c', 100000000, 'x')");
+    assert_eq!(huge["rows"], json!([[null]]));
     assert!(!outside.exists());
     assert_eq!(ask(None, "SELECT COUNT(*) FROM work")["rows"], json!([[3]]));
 }
@@ -196,4 +213,27 @@ fn a_dashboard_is_kept_by_name() {
     );
     remove_dashboard(&log, "ade", "Week").unwrap();
     assert!(Work::from_log(&log).unwrap().chat.dashboards.is_empty());
+}
+
+#[test]
+fn a_question_that_takes_words_is_not_answered_with_a_choice() {
+    let (dir, log) = log();
+    line(&log, &repo(dir.path()));
+    let actions = [
+        json!({ "do": "drop", "work": 3 }),
+        json!({ "do": "revise", "work": 3, "what": "x" }),
+    ];
+    let said = accept(&log, reply(json!({ "say": "", "do": actions })), 1).unwrap();
+    post(&log, 1, said).unwrap();
+    // You answered revise with no words meanwhile, so it now asks for them.
+    ask_on(&log, 3, 2, &[]);
+    let id = Work::from_log(&log).unwrap().chat.messages[0].id;
+    let results = decide(&log, "ade", id, true).unwrap();
+    assert!(
+        results
+            .iter()
+            .all(|r| r.ends_with("#3 is asking for your words")),
+        "{results:?}"
+    );
+    assert_eq!(Work::from_log(&log).unwrap().get(3).unwrap().answer, None);
 }

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use colony_tuple::{EventLog, Scope};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -20,6 +21,9 @@ use crate::heartbeat::{HEARTBEAT_ANSWERED, HEARTBEAT_FIRED};
 pub(super) const SQL_MAX: usize = 4000;
 const ROWS_MAX: usize = 100;
 const TIME_MAX: Duration = Duration::from_secs(1);
+/// Longest value a query may make, and most text it returns, in bytes.
+const VALUE_MAX: i32 = 64 * 1024;
+const RESULT_MAX: usize = 256 * 1024;
 
 const TABLES: &str = "
 CREATE TABLE work(id INTEGER, title TEXT, repo TEXT, source TEXT, state TEXT,
@@ -167,6 +171,8 @@ pub(super) fn query(
 ) -> Result<Vec<Value>, String> {
     let mut db = Connection::open_in_memory().map_err(|e| e.to_string())?;
     fill(&mut db, log, work, only)?;
+    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, VALUE_MAX);
+    db.set_limit(Limit::SQLITE_LIMIT_COLUMN, 32);
     // The queries are a model's: reading these tables is all they may do.
     db.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
         AuthAction::Select
@@ -186,7 +192,7 @@ fn rows(db: &Connection, sql: &str) -> Result<Value, String> {
         return Err(format!("the query is longer than {SQL_MAX} characters"));
     }
     let until = Instant::now() + TIME_MAX;
-    db.progress_handler(10_000, Some(move || Instant::now() > until));
+    db.progress_handler(1000, Some(move || Instant::now() > until));
     let mut query = db.prepare(sql).map_err(|e| e.to_string())?;
     let columns: Vec<String> = query
         .column_names()
@@ -195,6 +201,7 @@ fn rows(db: &Connection, sql: &str) -> Result<Value, String> {
         .collect();
     let mut found = query.query([]).map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
+    let mut size = 0;
     while let Some(row) = found.next().map_err(|e| e.to_string())? {
         if rows.len() == ROWS_MAX {
             break;
@@ -202,10 +209,19 @@ fn rows(db: &Connection, sql: &str) -> Result<Value, String> {
         let cells = (0..columns.len()).map(|n| match row.get_ref(n) {
             Ok(ValueRef::Integer(i)) => json!(i),
             Ok(ValueRef::Real(f)) => json!(f),
-            Ok(ValueRef::Text(t)) => json!(String::from_utf8_lossy(t)),
+            Ok(ValueRef::Text(t)) => {
+                size += t.len();
+                json!(String::from_utf8_lossy(t))
+            }
             _ => Value::Null,
         });
         rows.push(Value::Array(cells.collect()));
+        if size > RESULT_MAX {
+            return Err(format!("the result is larger than {RESULT_MAX} bytes"));
+        }
+        if Instant::now() > until {
+            return Err("the query took too long".to_string());
+        }
     }
     Ok(json!({ "columns": columns, "rows": rows }))
 }
