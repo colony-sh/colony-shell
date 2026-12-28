@@ -2369,3 +2369,4 @@
 [2026-12-28 11:48] FIX: a workdir holding a file only its owner can read failed every container run ("cp: Permission denied"): the container's user is not you. Staged copies are now readable by it, and ~/.colony/runs is closed to other accounts of the machine (0700)
 [2026-12-28 11:50] FIX: a refused host's name reached the log from a private run; it is now "(private)"
 [2026-12-28 12:00] COMPLETE: F098; colony-exec lib 592, BATS 61+64-69+71 39/39 (71_private_runs new), clippy clean. Not deployed to the soak binaries
+[2026-12-28 12:05] DEPLOYED: e79c4f3 (F098) to the soak binaries; the version before is in ~/.colony/soak/bin.daea17f
