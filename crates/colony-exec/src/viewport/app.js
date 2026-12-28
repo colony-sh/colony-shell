@@ -16,20 +16,29 @@ function when(ms) {
   return new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-async function send(ask, answer, status) {
+async function send(path, body, status, done) {
   status.textContent = "Sending\u2026";
   try {
-    const resp = await fetch("/api/answer", {
+    const resp = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ask: ask.address, answer }),
+      body: JSON.stringify(body),
     });
     if (!resp.ok) throw new Error(await resp.text());
-    status.textContent = "Answered. The run goes on.";
+    status.textContent = done;
     refresh(true);
   } catch (err) {
     status.textContent = "Not sent: " + err.message;
   }
+}
+
+const answer = (ask, text, status) =>
+  send("/api/answer", { ask: ask.address, answer: text }, status, "Answered. The run goes on.");
+
+function dismissButton(address, status) {
+  const b = el("button", { type: "button", class: "dismiss" }, "Dismiss");
+  b.addEventListener("click", () => send("/api/dismiss", { address }, status, "Dismissed."));
+  return b;
 }
 
 function askNode(ask) {
@@ -41,25 +50,30 @@ function askNode(ask) {
       "Answered \u201c" + ask.answer + "\u201d by " + ask.by + ", " + when(ask.answered_at)));
     return box;
   }
+  if (ask.dismissed) {
+    box.append(el("div", { class: "answered" }, "Dismissed without an answer"));
+    return box;
+  }
   const status = el("div", { class: "send-status", "aria-live": "polite" });
   const row = el("div", { class: "answers" });
   if (ask.options.length) {
     for (const opt of ask.options) {
       const b = el("button", { type: "button" }, opt);
-      b.addEventListener("click", () => send(ask, opt, status));
+      b.addEventListener("click", () => answer(ask, opt, status));
       row.append(b);
     }
   } else {
     const input = el("textarea", { rows: "2", "aria-label": "Your answer", maxlength: "2000" });
     const b = el("button", { type: "button" }, "Send");
-    b.addEventListener("click", () => input.value.trim() && send(ask, input.value, status));
+    b.addEventListener("click", () => input.value.trim() && answer(ask, input.value, status));
     row.append(input, b);
   }
+  row.append(dismissButton(ask.address, status));
   box.append(row, status);
   return box;
 }
 
-function item(report) {
+function item(report, urgent) {
   const li = el("li", { class: report.status });
   const meta = el("div", { class: "meta" });
   meta.append(
@@ -74,6 +88,13 @@ function item(report) {
     details.append(el("summary", {}, "Details"), el("pre", {}, report.body));
     li.append(details);
   }
+  // It waits for no answer: a run that did not finish.
+  if (urgent && report.status === "blocked") {
+    const status = el("div", { class: "send-status", "aria-live": "polite" });
+    const row = el("div", { class: "answers" });
+    row.append(dismissButton(report.address, status));
+    li.append(row, status);
+  }
   if (report.evidence.length) {
     const ev = el("div", { class: "evidence" });
     for (const addr of report.evidence) {
@@ -84,8 +105,8 @@ function item(report) {
   return li;
 }
 
-function fill(list, reports, empty) {
-  list.replaceChildren(...(reports.length ? reports.map(item) : [el("li", { class: "empty" }, empty)]));
+function fill(list, reports, empty, urgent) {
+  list.replaceChildren(...(reports.length ? reports.map((r) => item(r, urgent)) : [el("li", { class: "empty" }, empty)]));
 }
 
 // Someone typing an answer: a refresh would wipe it.
@@ -99,8 +120,8 @@ async function refresh(force) {
     const resp = await fetch("/api/feed", { cache: "no-store" });
     if (!resp.ok) throw new Error("HTTP " + resp.status);
     const data = await resp.json();
-    fill(document.getElementById("needs-you"), data.needs_you, "Nothing needs you.");
-    fill(document.getElementById("feed"), data.feed, "No reports yet.");
+    fill(document.getElementById("needs-you"), data.needs_you, "Nothing needs you.", true);
+    fill(document.getElementById("feed"), data.feed, "No reports yet.", false);
     document.getElementById("updated").textContent = "Updated " + when(Date.now());
   } catch (err) {
     document.getElementById("updated").textContent = "Cannot reach the daemon (" + err.message + ")";

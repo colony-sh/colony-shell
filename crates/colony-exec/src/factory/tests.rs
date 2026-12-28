@@ -164,6 +164,32 @@ fn a_gate_takes_one_of_its_answers_once() {
 }
 
 #[test]
+fn a_dismissed_gate_stays_where_it_is_and_still_takes_an_answer() {
+    let (dir, log) = log();
+    let repo = repo(dir.path());
+    file(&log, "me", Filing::new(&repo, "t")).unwrap();
+    moved(
+        &log,
+        json!({"from": "plan", "to": "plan_gate", "why": "planned"}),
+    );
+    let gate = ask(&log, 1, &["approve", "revise", "drop"]);
+    crate::agents::dismiss(&log, "me", &gate).unwrap();
+    let it = item(&log);
+    assert_eq!((it.state, it.answer.as_deref()), (State::PlanGate, None));
+    assert!(it.dismissed.is_some() && it.open_ask().is_some());
+    let needs_you = || crate::viewport::read_feed(&log).unwrap().needs_you.len();
+    assert_eq!(needs_you(), 0);
+
+    answer_ask(&log, "me", &gate, "approve").unwrap();
+    assert_eq!(item(&log).answer.as_deref(), Some("approve"));
+
+    // The next question is news.
+    ask(&log, 2, &["merge", "revise", "drop"]);
+    assert!(item(&log).dismissed.is_none());
+    assert_eq!(needs_you(), 1);
+}
+
+#[test]
 fn filing_checks_the_repository_and_carries_its_image_and_hosts() {
     let (dir, log) = log();
     let repo = repo(dir.path());

@@ -76,10 +76,10 @@ pub fn active_checklists(log: &EventLog) -> Result<BTreeSet<PathBuf>, HeartbeatE
     }
 }
 
-/// Go on with a parked agent's run now that every ask in it is answered: the model gets
-/// its charter, what it said and the answers, under the same limits as a beat.
-/// The daemon calls this from a blocking context.
-pub fn resume_agent(name: &str, actor: &str) -> Result<HeartbeatRun, HeartbeatError> {
+/// Go on with a parked agent's run now that no ask in it is open: the model gets
+/// its charter, what it said and the answers, under the same limits as a beat. `None`: every
+/// ask was dismissed, so the run ended without the model. The daemon calls this from a blocking context.
+pub fn resume_agent(name: &str, actor: &str) -> Result<Option<HeartbeatRun>, HeartbeatError> {
     let callback = DEFAULT_AGENT_CALLBACK
         .get()
         .cloned()
@@ -91,7 +91,9 @@ pub fn resume_agent(name: &str, actor: &str) -> Result<HeartbeatRun, HeartbeatEr
         .find("\n---")
         .map_or(content.as_str(), |i| &content[i + 4..]);
     let log = EventLog::open_default().map_err(db_error)?;
-    let resumed = agent_beat::resume(&log, actor, name)?;
+    let Some(resumed) = agent_beat::resume(&log, actor, name)? else {
+        return Ok(None);
+    };
     config.token_budget = resumed.tokens_left;
     let body = resumed.prompt(charter);
     run_beat(
@@ -104,6 +106,7 @@ pub fn resume_agent(name: &str, actor: &str) -> Result<HeartbeatRun, HeartbeatEr
         &body,
         &*callback,
     )?
+    .map(Some)
 }
 
 /// A job for a named agent: one run on a directory and a brief of its own, in place of its
@@ -229,8 +232,9 @@ fn in_sandbox(
             config.cancel = Some(std::sync::Arc::clone(&cancel));
             let watch = sandbox.as_ref().map(|s| s.watch(cancel));
             let body = format!(
-                "{body}{}{}",
+                "{body}{}{}{}",
                 crate::agents::notes_prompt(&beat.notes),
+                crate::agents::unanswered_prompt(&beat.unanswered),
                 crate::agents::messages_prompt(&beat.messages)
             );
             let mut outcome = callback(&config, path, &body);
@@ -751,6 +755,8 @@ mod agent_beat {
         pub(super) notes: Vec<String>,
         /// The messages left for this run, which come after the notes.
         pub(super) messages: Vec<String>,
+        /// The questions you dismissed since a run was last told.
+        pub(super) unanswered: Vec<String>,
         /// The event it follows from: the beat's fire, or the last answer.
         fired: i64,
         /// The number its first output takes.
@@ -798,7 +804,8 @@ mod agent_beat {
     pub(super) struct Resumed {
         pub(super) beat: Beat,
         report: Report,
-        answers: Vec<String>,
+        /// One for each ask. `None`: you dismissed it.
+        answers: Vec<Option<String>>,
         /// What is left of the run's token budget.
         pub(super) tokens_left: u32,
     }
@@ -812,7 +819,16 @@ mod agent_beat {
                 self.report.body
             );
             for (ask, answer) in self.report.asks.iter().zip(&self.answers) {
-                out.push_str(&format!("\nASKED: {}\nANSWER: {answer}\n", ask.question));
+                let said = match answer {
+                    Some(answer) => format!("ANSWER: {answer}"),
+                    None => {
+                        "DISMISSED: your human closed this one without an answer, as no longer \
+                             needed. That is neither a yes nor a no: do nothing that needed the \
+                             answer, and do not ask it again."
+                            .to_string()
+                    }
+                };
+                out.push_str(&format!("\nASKED: {}\n{said}\n", ask.question));
             }
             out.push_str("\nGo on with the run using these answers. Report as before.\n");
             out
@@ -904,18 +920,21 @@ mod agent_beat {
             spec: agent.spec.clone(),
             notes: agent.notes.clone(),
             messages: agent.messages.clone(),
+            unanswered: agent.unanswered.clone(),
             fired,
             first_output: 1,
             job: false,
         })
     }
 
-    /// Wake a parked agent whose asks are all answered: parked to running, on the same run.
+    /// Wake a parked agent with no open ask: parked to running, on the same run. `None`: you
+    /// dismissed every ask, so there is nothing to go on with; the run ends without a model
+    /// call and the agent sleeps.
     pub(super) fn resume(
         log: &EventLog,
         actor: &str,
         name: &str,
-    ) -> Result<Resumed, HeartbeatError> {
+    ) -> Result<Option<Resumed>, HeartbeatError> {
         let all = Agents::from_log(log).map_err(agent_err)?;
         let agent = all
             .get(name)
@@ -930,14 +949,30 @@ mod agent_beat {
         let answers: Vec<_> = report
             .asks
             .iter()
-            .filter_map(|a| agent.answers.get(&a.address))
+            .map(|a| agent.answers.get(&a.address))
             .collect();
         let last_answer = answers
             .iter()
+            .flatten()
             .max_by_key(|a| a.at_ms)
             .map(|a| a.at_ms)
             .unwrap_or_default();
         let run_addr = agents::run_address(name, agent.runs);
+        if answers.iter().all(Option::is_none) {
+            let sleep = json!({ "from": AgentState::Parked, "to": AgentState::Sleeping, "run": agent.runs });
+            for (kind, about, data) in [
+                (
+                    agents::RUN_RESUMED,
+                    &run_addr,
+                    json!({ "outcome": "dismissed", "tokens": 0 }),
+                ),
+                (AGENT_STATE_CHANGED, &agent.address(), sleep),
+            ] {
+                log.append(actor, kind, Some(about), None, data)
+                    .map_err(db_error)?;
+            }
+            return Ok(None);
+        }
         let run_events = log.about(&run_addr).map_err(db_error)?;
         let outputs = run_events
             .iter()
@@ -1001,7 +1036,7 @@ mod agent_beat {
                 json!({ "from": AgentState::Parked, "to": AgentState::Running, "run": agent.runs, "answered_at": last_answer }),
             )
             .map_err(db_error)?;
-        Ok(Resumed {
+        Ok(Some(Resumed {
             beat: Beat {
                 name: name.to_string(),
                 run: agent.runs,
@@ -1010,14 +1045,16 @@ mod agent_beat {
                 // ponytail: the beat that started this run took its messages; a resumed part
                 // goes on from the run's own words and answers without them.
                 messages: Vec::new(),
+                // Said beside the answers.
+                unanswered: Vec::new(),
                 fired: changed,
                 first_output: outputs + 1,
                 job: false,
             },
-            answers: answers.iter().map(|a| a.text.clone()).collect(),
+            answers: answers.iter().map(|a| a.map(|a| a.text.clone())).collect(),
             report,
             tokens_left: u32::try_from(tokens_left).unwrap_or(u32::MAX),
-        })
+        }))
     }
 
     /// Start the beat's container if its agent has an image. `None`: it runs without one.
@@ -1542,6 +1579,81 @@ mod tests {
             assert_eq!(resumed[0].data["outcome"], "missed");
             let a = Agents::from_log(&log).unwrap().get("a").cloned().unwrap();
             assert_eq!(a.state, AgentState::Sleeping);
+        }
+
+        /// Parked on two asks.
+        fn parked_on_two(log: &EventLog) -> [&'static str; 2] {
+            let asks = [
+                "colony://local/agent/a/run/1/ask/1",
+                "colony://local/agent/a/run/1/ask/2",
+            ];
+            running_agent(log);
+            let run = run_address("a", 1);
+            let report = json!({
+                "headline": "h", "status": "needs_you", "body": "b", "evidence": [], "view": "reports",
+                "asks": [
+                    {"address": asks[0], "question": "Send?", "options": ["yes", "no"]},
+                    {"address": asks[1], "question": "Where?", "options": []},
+                ],
+            });
+            log.append("d", REPORT_POSTED, Some(&run), None, report)
+                .unwrap();
+            let to = json!({"from": "running", "to": "parked"});
+            log.append(
+                "d",
+                AGENT_STATE_CHANGED,
+                Some(&agent_address("a")),
+                None,
+                to,
+            )
+            .unwrap();
+            asks
+        }
+
+        #[test]
+        fn a_run_whose_asks_were_all_dismissed_ends_and_the_next_one_is_told() {
+            let dir = tempfile::tempdir().unwrap();
+            let log = EventLog::open(&dir.path().join("m.db")).unwrap();
+            let asks = parked_on_two(&log);
+            let agent = || Agents::from_log(&log).unwrap().get("a").cloned().unwrap();
+            dismiss(&log, "me", asks[0]).unwrap();
+            assert!(!agent().ready_to_resume(), "the other still waits");
+            dismiss(&log, "me", asks[1]).unwrap();
+            assert!(agent().ready_to_resume());
+
+            let gone = super::super::agent_beat::resume(&log, "daemon", "a").unwrap();
+            assert!(gone.is_none(), "nothing goes to the model");
+            let a = agent();
+            assert_eq!(a.state, AgentState::Sleeping);
+            let ended = log.of_kind(RUN_RESUMED, 5).unwrap();
+            assert_eq!(ended[0].data["outcome"], "dismissed");
+            assert_eq!(
+                a.next_beat_ms(),
+                Some(ended[0].at_ms + 60_000),
+                "a whole interval on, not at once"
+            );
+
+            let beat = super::super::agent_beat::start(&log, "daemon", "a").unwrap();
+            assert_eq!(beat.unanswered, ["Send?", "Where?"]);
+            assert!(unanswered_prompt(&beat.unanswered).contains("neither a yes nor a no"));
+            assert!(agent().unanswered.is_empty(), "told once");
+        }
+
+        #[test]
+        fn a_run_with_one_answer_goes_on_and_is_told_which_ask_was_dismissed() {
+            let dir = tempfile::tempdir().unwrap();
+            let log = EventLog::open(&dir.path().join("m.db")).unwrap();
+            let asks = parked_on_two(&log);
+            dismiss(&log, "me", asks[0]).unwrap();
+            answer_ask(&log, "me", asks[1], "the forum").unwrap();
+            let on = super::super::agent_beat::resume(&log, "daemon", "a")
+                .unwrap()
+                .unwrap();
+            let prompt = on.prompt("charter");
+            assert!(prompt.contains("ASKED: Send?\nDISMISSED: "), "{prompt}");
+            assert!(prompt.contains("ASKED: Where?\nANSWER: the forum\n"));
+            let a = Agents::from_log(&log).unwrap().get("a").cloned().unwrap();
+            assert_eq!((a.state, a.unanswered.len()), (AgentState::Running, 0));
         }
 
         #[test]

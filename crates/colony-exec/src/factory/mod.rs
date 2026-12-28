@@ -36,7 +36,9 @@ use colony_tuple::{Address, Event, EventLog, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::agents::{check_answer, Ask, Report, ANSWER_MAX, ASK_ANSWERED, REPORT_POSTED};
+use crate::agents::{
+    check_answer, Ask, Report, ANSWER_MAX, ASK_ANSWERED, ASK_DISMISSED, REPORT_POSTED,
+};
 
 pub use cli::builtin_factory;
 pub use line::{recover, Line};
@@ -224,6 +226,9 @@ pub struct Item {
     /// The question it waits on, and your answer until the line has acted on it.
     pub ask: Option<Ask>,
     pub answer: Option<String>,
+    /// When you put the question aside, Unix ms. It still takes an answer, and the work stays
+    /// where it is.
+    pub dismissed: Option<i64>,
     /// Questions asked so far.
     asks: u64,
     pub history: Vec<Step>,
@@ -315,6 +320,7 @@ impl Work {
                 then: State::Plan,
                 ask: None,
                 answer: None,
+                dismissed: None,
                 asks: 0,
                 history: vec![Step {
                     at: ev.at_ms,
@@ -345,6 +351,7 @@ impl Work {
                 if asked.is_some() {
                     item.ask = asked;
                     item.answer = None;
+                    item.dismissed = None;
                     item.asks += 1;
                 }
             }
@@ -353,6 +360,12 @@ impl Work {
                 let asked = item.ask.as_ref().map(|a| a.address.as_str());
                 if asked == ev.subject.as_deref() && item.answer.is_none() {
                     item.answer = ev.data["answer"].as_str().map(String::from);
+                }
+            }
+            ASK_DISMISSED => {
+                let asked = item.ask.as_ref().map(|a| a.address.as_str());
+                if asked == ev.subject.as_deref() {
+                    item.dismissed = Some(ev.at_ms);
                 }
             }
             _ => {}
@@ -417,6 +430,7 @@ impl Item {
         self.active = None;
         self.ask = None;
         self.answer = None;
+        self.dismissed = None;
         self.history.push(Step {
             at,
             state: m.to,
@@ -555,6 +569,7 @@ impl Item {
             "active": self.active,
             "fails": self.fails,
             "ask": self.open_ask(),
+            "dismissed": self.dismissed,
             "has_plan": self.plan.is_some(),
             "plan": self.plan,
             "has_diff": self.commit.is_some(),

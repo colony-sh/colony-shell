@@ -2018,6 +2018,22 @@
         "Started 2026-12-28: asked by the human (mirror agent, design approved). F097 is the software factory's",
         "Completed 2026-12-28: colony-exec lib 592, BATS 61+64-69+71 39/39 (71_private_runs new, 3 tests), clippy and doc clean"
       ]
+    },
+    {
+      "id": "F099",
+      "name": "Dismiss asks and reports",
+      "description": "Whatever waits on a person can be put aside without an answer: an ask, a proposed note, or a report of a run that did not finish. New events AskDismissed and ReportDismissed; ADE method dismiss, POST /api/dismiss in the viewport, agent dismiss in the shell. A parked run with no answer left to wait for ends without a model call and the next run is told; one with another answer goes on and is told which ask was dismissed. A factory gate stays where it is and still takes an answer.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F090",
+        "F096",
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-28: asked by the human",
+        "Completed 2026-12-28: colony-exec lib 615, BATS 61+63+64+66-71 47/47, clippy clean. Not deployed to the soak binaries"
+      ]
     }
   ]
 }
