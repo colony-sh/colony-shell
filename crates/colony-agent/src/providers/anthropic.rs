@@ -37,9 +37,13 @@ impl AnthropicProvider {
         self
     }
 
-    /// Convert our unified request to Claude SDK format
-    fn build_conversation(&self, request: &CompletionRequest) -> ConversationBuilder {
+    /// Convert our unified request to Claude SDK format: the system prompt, and the messages.
+    fn build_conversation(
+        &self,
+        request: &CompletionRequest,
+    ) -> (ConversationBuilder, Vec<claude_sdk::Message>) {
         let mut builder = ConversationBuilder::new();
+        let mut messages = Vec::new();
 
         // System prompt
         if let Some(ref system) = request.system_prompt {
@@ -50,40 +54,29 @@ impl AnthropicProvider {
             };
         }
 
-        // Convert messages
         for msg in &request.messages {
-            match msg.role {
-                MessageRole::User => {
-                    let text = match &msg.content {
-                        MessageContent::Text(t) => t.clone(),
-                        MessageContent::Blocks(blocks) => {
-                            // Extract text from blocks
-                            blocks
-                                .iter()
-                                .filter_map(|b| match b {
-                                    ContentBlock::Text { text } => Some(text.clone()),
-                                    _ => None,
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        }
-                    };
-                    builder.add_user_message(&text);
+            let content = match &msg.content {
+                MessageContent::Text(text) => {
+                    convert_block(&ContentBlock::Text { text: text.clone() })
+                        .into_iter()
+                        .collect()
                 }
-                MessageRole::Assistant => {
-                    let text = match &msg.content {
-                        MessageContent::Text(t) => t.clone(),
-                        MessageContent::Blocks(_) => continue, // Skip tool blocks for now
-                    };
-                    builder.add_assistant_message(&text);
+                MessageContent::Blocks(blocks) => {
+                    blocks.iter().filter_map(convert_block).collect::<Vec<_>>()
                 }
-                MessageRole::System => {
-                    // System messages handled separately
-                }
+            };
+            let role = match msg.role {
+                MessageRole::User => claude_sdk::Role::User,
+                MessageRole::Assistant => claude_sdk::Role::Assistant,
+                // Handled separately
+                MessageRole::System => continue,
+            };
+            if !content.is_empty() {
+                messages.push(claude_sdk::Message { role, content });
             }
         }
 
-        builder
+        (builder, messages)
     }
 
     /// Convert Claude SDK tools to our format
@@ -109,11 +102,12 @@ impl ModelProvider for AnthropicProvider {
     async fn complete(&mut self, request: CompletionRequest) -> Result<CompletionStream> {
         debug!("Anthropic provider completing with model: {}", self.model);
 
-        let conversation = self.build_conversation(&request);
+        let (conversation, messages) = self.build_conversation(&request);
         let tools = self.convert_tools(&request.tools);
-        let sdk_request = conversation
+        let mut sdk_request = conversation
             .with_tools(tools)
             .build(&self.model, request.max_tokens);
+        sdk_request.messages = messages;
         let stream = self.client.send_streaming(sdk_request).await?;
 
         let unified_stream = stream.scan(ToolCalls::default(), |calls, event_result| {
@@ -150,12 +144,50 @@ impl ModelProvider for AnthropicProvider {
     }
 }
 
+/// One block of a message, in the SDK's form. `None`: blank text, which the API refuses.
+fn convert_block(block: &ContentBlock) -> Option<claude_sdk::ContentBlock> {
+    Some(match block.clone() {
+        ContentBlock::Text { text } if text.trim().is_empty() => return None,
+        ContentBlock::Text { text } => claude_sdk::ContentBlock::Text {
+            text,
+            cache_control: None,
+            citations: None,
+        },
+        ContentBlock::ToolUse { id, name, input } => claude_sdk::ContentBlock::ToolUse {
+            id,
+            name,
+            input,
+            cache_control: None,
+        },
+        ContentBlock::ToolResult {
+            tool_use_id,
+            content,
+        } => claude_sdk::ContentBlock::ToolResult {
+            tool_use_id,
+            content: Some(content),
+            is_error: None,
+        },
+        ContentBlock::Thinking {
+            thinking,
+            signature,
+        } => claude_sdk::ContentBlock::Thinking {
+            thinking,
+            signature,
+        },
+        ContentBlock::RedactedThinking { data } => {
+            claude_sdk::ContentBlock::RedactedThinking { data }
+        }
+    })
+}
+
 /// Tool calls being streamed, by content-block index. A tool's input arrives as pieces of
 /// JSON (`input_json_delta`) between its block's start and stop; the call is complete, and
-/// reported as [`ProviderStreamEvent::ToolCallComplete`], only at the stop.
+/// reported as [`ProviderStreamEvent::ToolCallComplete`], only at the stop. Reasoning is
+/// gathered the same way, as (thinking, signature).
 #[derive(Default)]
 struct ToolCalls {
     open: std::collections::HashMap<usize, (String, String, String)>,
+    thinking: std::collections::HashMap<usize, (String, String)>,
 }
 
 impl ToolCalls {
@@ -174,6 +206,24 @@ impl ToolCalls {
                     .insert(index, (id.clone(), name.clone(), String::new()));
                 Ok(ProviderStreamEvent::ToolCallStart { id, name })
             }
+            ClaudeStreamEvent::ContentBlockStart {
+                content_block:
+                    claude_sdk::ContentBlock::Thinking {
+                        thinking,
+                        signature,
+                    },
+                index,
+            } => {
+                self.thinking
+                    .insert(index, (thinking, signature.unwrap_or_default()));
+                Ok(nothing(index))
+            }
+            ClaudeStreamEvent::ContentBlockStart {
+                content_block: claude_sdk::ContentBlock::RedactedThinking { data },
+                ..
+            } => Ok(ProviderStreamEvent::Thinking(
+                ContentBlock::RedactedThinking { data },
+            )),
             ClaudeStreamEvent::ContentBlockDelta { delta, index } => {
                 if let Some(text) = delta.text() {
                     return Ok(ProviderStreamEvent::TextDelta {
@@ -187,9 +237,19 @@ impl ToolCalls {
                     input.push_str(json);
                 }
                 // Thinking and signature deltas are not shown.
+                if let Some((thinking, signature)) = self.thinking.get_mut(&index) {
+                    thinking.push_str(delta.thinking().unwrap_or_default());
+                    signature.push_str(delta.signature().unwrap_or_default());
+                }
                 Ok(nothing(index))
             }
             ClaudeStreamEvent::ContentBlockStop { index } => {
+                if let Some((thinking, signature)) = self.thinking.remove(&index) {
+                    return Ok(ProviderStreamEvent::Thinking(ContentBlock::Thinking {
+                        thinking,
+                        signature: Some(signature),
+                    }));
+                }
                 let Some((id, name, input)) = self.open.remove(&index) else {
                     return Ok(nothing(index));
                 };
@@ -268,6 +328,64 @@ mod tests {
             .unwrap();
         assert!(
             matches!(done, ProviderStreamEvent::ToolCallComplete { input, .. } if input == serde_json::json!({}))
+        );
+    }
+
+    #[test]
+    fn a_turn_goes_back_as_the_model_wrote_it() {
+        use crate::provider::Message;
+        let mut calls = ToolCalls::default();
+        let mut thought = None;
+        for event in [
+            serde_json::json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+            serde_json::json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "thinking_delta", "thinking": ""}}),
+            serde_json::json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "signature_delta", "signature": "EqMB"}}),
+            serde_json::json!({"type": "content_block_stop", "index": 0}),
+        ] {
+            if let ProviderStreamEvent::Thinking(block) = calls.convert(sse(event)).unwrap() {
+                thought = Some(block);
+            }
+        }
+        let mut request = CompletionRequest::new();
+        request.messages = vec![
+            Message {
+                role: MessageRole::User,
+                content: MessageContent::Text("go".into()),
+            },
+            Message {
+                role: MessageRole::Assistant,
+                content: MessageContent::Blocks(vec![
+                    thought.unwrap(),
+                    ContentBlock::Text { text: " ".into() },
+                    ContentBlock::ToolUse {
+                        id: "t1".into(),
+                        name: "shell".into(),
+                        input: serde_json::json!({"command": "ls"}),
+                    },
+                ]),
+            },
+            Message {
+                role: MessageRole::User,
+                content: MessageContent::Blocks(vec![ContentBlock::ToolResult {
+                    tool_use_id: "t1".into(),
+                    content: "a.txt".into(),
+                }]),
+            },
+        ];
+        let (_, messages) = AnthropicProvider::new("k", "m").build_conversation(&request);
+        assert_eq!(
+            serde_json::to_value(&messages).unwrap(),
+            serde_json::json!([
+                {"role": "user", "content": [{"type": "text", "text": "go"}]},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "", "signature": "EqMB"},
+                    {"type": "tool_use", "id": "t1", "name": "shell", "input": {"command": "ls"}}]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "a.txt"}]}
+            ])
         );
     }
 

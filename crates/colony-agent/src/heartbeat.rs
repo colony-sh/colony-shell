@@ -29,14 +29,6 @@ use colony_exec::heartbeat::{
     SecurityMode, ToolCall,
 };
 
-/// The message that sends the model back to work after its tools have answered.
-const CONTINUE: &str = "Continue the checklist using the tool results above. \
-                        Finish with one PASS, WARN or ALERT line per item.";
-
-/// The same, for a job.
-const CONTINUE_JOB: &str = "Go on with the job using the tool results above. When it is done, \
-                            finish with the lines your instructions ask for.";
-
 /// Install this module's `run` as the agent callback for every heartbeat scheduler in this
 /// process.
 pub fn install() {
@@ -92,13 +84,10 @@ async fn run_agent(
         root.display().to_string()
     };
 
-    let (prompt, go_on) = if config.job.is_some() {
-        (checklist.to_string(), CONTINUE_JOB)
+    let prompt = if config.job.is_some() {
+        checklist.to_string()
     } else {
-        (
-            build_checklist_prompt(checklist, None, &cwd, None),
-            CONTINUE,
-        )
+        build_checklist_prompt(checklist, None, &cwd, None)
     };
     let limit = Duration::from_secs(config.timeout_secs);
 
@@ -112,7 +101,7 @@ async fn run_agent(
         }
     };
     let finished = tokio::select! {
-        r = tokio::time::timeout(limit, turns(&mut agent, prompt, go_on)) => Some(r),
+        r = tokio::time::timeout(limit, turns(&mut agent, prompt)) => Some(r),
         () = cancelled => None,
     };
     let (status, raw_output) = match finished {
@@ -165,7 +154,7 @@ async fn run_agent(
 
 /// Turn the model until it stops calling tools, runs out of tool calls or budget.
 /// Returns everything the model wrote.
-async fn turns(agent: &mut Agent, prompt: String, go_on: &str) -> crate::Result<String> {
+async fn turns(agent: &mut Agent, prompt: String) -> crate::Result<String> {
     let max_calls = agent.config().max_tool_calls.unwrap_or(u32::MAX);
     let mut input = prompt;
     let mut output = String::new();
@@ -187,7 +176,8 @@ async fn turns(agent: &mut Agent, prompt: String, go_on: &str) -> crate::Result<
         {
             return Ok(output);
         }
-        input = go_on.to_string();
+        // Only the tool results go back.
+        input = String::new();
     }
 }
 

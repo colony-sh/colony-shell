@@ -14,7 +14,7 @@
 //! ```
 
 use crate::provider::{
-    CompletionRequest, CompletionStream, ModelProvider, ProviderHealth,
+    CompletionRequest, CompletionStream, ContentBlock, ModelProvider, ProviderHealth,
     StreamEvent as ProviderStreamEvent,
 };
 use crate::{AgentError, Result};
@@ -64,22 +64,39 @@ impl OpenAIProvider {
         }
 
         for msg in &request.messages {
-            messages.push(OpenAIMessage {
-                role: format!("{:?}", msg.role).to_lowercase(),
-                content: Some(match &msg.content {
-                    crate::provider::MessageContent::Text(t) => t.clone(),
-                    crate::provider::MessageContent::Blocks(blocks) => blocks
-                        .iter()
-                        .filter_map(|b| match b {
-                            crate::provider::ContentBlock::Text { text } => Some(text.clone()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                }),
-                tool_calls: None,
-                tool_call_id: None,
-            });
+            let mut tool_calls = Vec::new();
+            let mut results = Vec::new();
+            for block in msg.content.blocks() {
+                match block {
+                    ContentBlock::ToolUse { id, name, input } => {
+                        tool_calls.push(serde_json::json!({
+                            "id": id,
+                            "type": "function",
+                            "function": { "name": name, "arguments": input.to_string() },
+                        }));
+                    }
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                    } => results.push(OpenAIMessage {
+                        role: "tool".to_string(),
+                        content: Some(content.clone()),
+                        tool_calls: None,
+                        tool_call_id: Some(tool_use_id.clone()),
+                    }),
+                    _ => {}
+                }
+            }
+            let content = msg.content.text();
+            if results.is_empty() || !content.is_empty() {
+                results.push(OpenAIMessage {
+                    role: format!("{:?}", msg.role).to_lowercase(),
+                    content: Some(content),
+                    tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
+                    tool_call_id: None,
+                });
+            }
+            messages.append(&mut results);
         }
 
         messages
@@ -737,6 +754,20 @@ mod tests {
         assert_eq!(messages[0].role, "system");
         assert_eq!(messages[0].content.as_deref(), Some("You are helpful."));
         assert_eq!(messages[1].role, "user");
+    }
+
+    #[test]
+    fn a_tool_call_and_its_result_go_back_as_such() {
+        let messages = OpenAIProvider::build_messages(&crate::provider::tool_turn());
+        assert_eq!(
+            serde_json::to_value(&messages).unwrap(),
+            serde_json::json!([
+                {"role": "assistant", "content": "Looking.", "tool_calls": [
+                    {"id": "t1", "type": "function",
+                     "function": {"name": "shell", "arguments": "{\"command\":\"ls\"}"}}]},
+                {"role": "tool", "content": "a.txt", "tool_call_id": "t1"}
+            ])
+        );
     }
 
     #[test]

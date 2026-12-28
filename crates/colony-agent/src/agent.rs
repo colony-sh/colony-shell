@@ -14,7 +14,8 @@ use crate::{
     context::{ContextConfig, ContextManager},
     persistence::ConversationStore,
     provider::{
-        CompletionRequest, Message, MessageContent, MessageRole, ModelProvider, ToolDefinition,
+        CompletionRequest, ContentBlock, Message, MessageContent, MessageRole, ModelProvider,
+        ToolDefinition,
     },
     router::ModelRouter,
     token_accounting::{BudgetWarning, RequestUsage, TokenBudget, TokenTracker},
@@ -477,20 +478,22 @@ impl Agent {
     /// Process user input with full streaming event handling, including tool
     /// execution.
     ///
-    /// Unlike [`process`](Self::process), this method intercepts `ToolCallComplete`
-    /// events, runs the requested tool through the approval pipeline, and feeds
-    /// the result back into the conversation.
+    /// Unlike [`process`](Self::process), this method runs the tools the model asks for
+    /// through the approval pipeline and adds the calls and their results to the
+    /// conversation. Call it again with an empty input to send the results back.
     pub async fn process_full(&mut self, user_input: impl Into<String>) -> Result<String> {
         let input = user_input.into();
         info!("Processing user input (full): {}", input);
 
-        // Emit user message to LLM channel (fd 4)
-        self.emit_to_llm_channel(LlmMessage::new(colony_channels::LlmRole::User, &input));
+        if !input.is_empty() {
+            // Emit user message to LLM channel (fd 4)
+            self.emit_to_llm_channel(LlmMessage::new(colony_channels::LlmRole::User, &input));
 
-        self.messages.push(Message {
-            role: MessageRole::User,
-            content: MessageContent::Text(input),
-        });
+            self.messages.push(Message {
+                role: MessageRole::User,
+                content: MessageContent::Text(input),
+            });
+        }
 
         if self.context_manager.should_prune(&self.messages) {
             self.messages = self.context_manager.prune(&self.messages);
@@ -511,11 +514,18 @@ impl Agent {
 
         let mut stream = self.router.complete(request).await?;
         let mut response_text = String::new();
+        // What the model wrote, in its order: providers need it back unchanged.
+        let mut blocks: Vec<ContentBlock> = Vec::new();
 
         while let Some(event) = stream.next().await {
             match event? {
                 StreamEvent::TextDelta { text, .. } => {
                     response_text.push_str(&text);
+                    match blocks.last_mut() {
+                        _ if text.is_empty() => {}
+                        Some(ContentBlock::Text { text: last }) => last.push_str(&text),
+                        _ => blocks.push(ContentBlock::Text { text: text.clone() }),
+                    }
                     if self.config.echo_stream {
                         emit_thought(&text)?;
                     }
@@ -527,8 +537,10 @@ impl Agent {
 
                 StreamEvent::ToolCallComplete { id, name, input } => {
                     info!("Tool call complete: {} (id: {})", name, id);
-                    self.handle_tool_use(id, name, input).await?;
+                    blocks.push(ContentBlock::ToolUse { id, name, input });
                 }
+
+                StreamEvent::Thinking(block) => blocks.push(block),
 
                 StreamEvent::Done => {
                     debug!("Stream completed");
@@ -547,14 +559,31 @@ impl Agent {
                 colony_channels::LlmRole::Assistant,
                 &response_text,
             ));
-
-            self.messages.push(Message {
-                role: MessageRole::Assistant,
-                content: MessageContent::Text(response_text.clone()),
-            });
         }
 
+        // Every call gets a result, all in the message right after the calls.
+        let mut results = Vec::new();
+        for block in &blocks {
+            if let ContentBlock::ToolUse { id, name, input } = block {
+                results.push(ContentBlock::ToolResult {
+                    tool_use_id: id.clone(),
+                    content: self.handle_tool_use(id, name, input.clone()).await?,
+                });
+            }
+        }
         self.record_usage_estimate(&response_text);
+        if !blocks.is_empty() {
+            self.messages.push(Message {
+                role: MessageRole::Assistant,
+                content: MessageContent::Blocks(blocks),
+            });
+        }
+        if !results.is_empty() {
+            self.messages.push(Message {
+                role: MessageRole::User,
+                content: MessageContent::Blocks(results),
+            });
+        }
         self.context_manager.update_estimate(&self.messages);
 
         // Record agent chat observation
@@ -581,10 +610,7 @@ impl Agent {
         let input_tokens = self
             .messages
             .iter()
-            .map(|m| match &m.content {
-                MessageContent::Text(t) => t.len() as u64 / 4,
-                MessageContent::Blocks(_) => 50,
-            })
+            .map(|m| ContextManager::estimate_tokens(m) as u64)
             .sum::<u64>();
         let output_tokens = response_text.len() as u64 / 4;
         self.token_tracker.record(RequestUsage {
@@ -616,12 +642,13 @@ impl Agent {
             .collect()
     }
 
+    /// Run one tool call, or refuse it past the limit. Returns what the model is told.
     async fn handle_tool_use(
         &mut self,
-        tool_use_id: String,
-        tool_name: String,
+        tool_use_id: &str,
+        tool_name: &str,
         input: serde_json::Value,
-    ) -> Result<()> {
+    ) -> Result<String> {
         info!("Tool use: {} (id: {})", tool_name, tool_use_id);
 
         self.tool_calls += 1;
@@ -631,31 +658,26 @@ impl Agent {
             .filter(|max| self.tool_calls > *max)
         {
             warn!("Tool call {} refused: limit of {} reached", tool_name, max);
-            self.messages.push(Message {
-                role: MessageRole::User,
-                content: MessageContent::Text(format!(
-                    "Tool result: refused, the limit of {max} tool calls is reached. \
-                     Answer with what you have."
-                )),
-            });
-            return Ok(());
+            return Ok(format!(
+                "refused, the limit of {max} tool calls is reached. Answer with what you have."
+            ));
         }
 
         let classification = self
             .tools
-            .classification(&tool_name)
+            .classification(tool_name)
             .ok_or_else(|| AgentError::ToolExecution(format!("unknown tool: {}", tool_name)))?;
 
         let asked = input.clone();
-        let result = if self.approval.needs_approval(&tool_name, classification)
-            && !self.tools.is_auto_approved(&tool_name)
+        let result = if self.approval.needs_approval(tool_name, classification)
+            && !self.tools.is_auto_approved(tool_name)
         {
-            let approval = self.approval.request_approval(&tool_name, &input).await?;
+            let approval = self.approval.request_approval(tool_name, &input).await?;
 
             match approval {
-                ApprovalResponse::Approved => self.execute_tool(&tool_name, input).await?,
+                ApprovalResponse::Approved => self.execute_tool(tool_name, input).await?,
                 ApprovalResponse::Modified(modified_input) => {
-                    self.execute_tool(&tool_name, modified_input).await?
+                    self.execute_tool(tool_name, modified_input).await?
                 }
                 ApprovalResponse::Denied(reason) => {
                     return Err(AgentError::ToolExecution(format!(
@@ -665,13 +687,13 @@ impl Agent {
                 }
             }
         } else {
-            emit_tool_call(&tool_name, &input)?;
-            self.execute_tool(&tool_name, input).await?
+            emit_tool_call(tool_name, &input)?;
+            self.execute_tool(tool_name, input).await?
         };
 
         let result_str = serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string());
         self.tool_log.push(ToolRecord {
-            name: tool_name.clone(),
+            name: tool_name.to_string(),
             input: asked,
             output: result_str.clone(),
         });
@@ -682,16 +704,11 @@ impl Agent {
                 colony_channels::LlmRole::Tool,
                 format!("Tool result ({}): {}", tool_name, result_str),
             )
-            .with_name(&tool_name)
-            .with_tool_call_id(&tool_use_id),
+            .with_name(tool_name)
+            .with_tool_call_id(tool_use_id),
         );
 
-        self.messages.push(Message {
-            role: MessageRole::User,
-            content: MessageContent::Text(format!("Tool result: {}", result_str)),
-        });
-
-        Ok(())
+        Ok(result_str)
     }
 
     async fn execute_tool(&self, tool_name: &str, input: serde_json::Value) -> Result<ToolOutput> {
@@ -826,8 +843,9 @@ mod tests {
         agent
             .messages
             .iter()
-            .filter_map(|m| match &m.content {
-                MessageContent::Text(t) if t.starts_with("Tool result:") => Some(t.clone()),
+            .flat_map(|m| m.content.blocks())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => Some(content.clone()),
                 _ => None,
             })
             .collect()
@@ -856,6 +874,35 @@ mod tests {
         assert_eq!(agent.tool_log().len(), 2, "a refused call does not run");
         assert_eq!(agent.tool_log()[0].name, "file_read");
         assert!(agent.tool_log()[0].output.contains("secret-free note"));
+
+        // The calls stay the model's own: its message has them, and the next one answers each.
+        let [_, asked, answered] = agent.messages.as_slice() else {
+            panic!("{:?}", agent.messages);
+        };
+        let calls: Vec<_> = asked
+            .content
+            .blocks()
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let answers: Vec<_> = answered
+            .content
+            .blocks()
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, ["t0", "t1", "t2"]);
+        assert_eq!(answers, calls);
+
+        // Going on adds nothing of ours to the conversation.
+        agent.process_full("").await.unwrap();
+        assert!(matches!(agent.messages[3].role, MessageRole::Assistant));
     }
 
     #[tokio::test]
