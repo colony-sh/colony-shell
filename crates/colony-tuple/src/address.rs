@@ -9,6 +9,10 @@
 //! colony://local/agent/lead-miner/run/3/diff        the run's diff
 //! colony://local/agent/lead-miner/run/3/ask/1       a question that run asked you
 //! colony://local/view/reports                       a viewport
+//! colony://local/data/work/3                        a piece of work on the factory line
+//! colony://local/data/work/3/ask/1                  a question the line asked you about it
+//! colony://local/data/work/3/plan                   its plan
+//! colony://local/data/work/3/diff                   its change against the base branch
 //! colony://local/event/42                           one event in the log
 //! ```
 //!
@@ -65,6 +69,14 @@ pub enum Scope {
     Ask { agent: String, run: u64, n: u64 },
     /// A viewport.
     View(String),
+    /// One piece of work on the factory line. Work counts up from 1.
+    Work(u64),
+    /// One question the line asked about a piece of work. Asks count up from 1 per piece.
+    WorkAsk { work: u64, n: u64 },
+    /// A piece of work's plan.
+    WorkPlan(u64),
+    /// A piece of work's change against its base branch.
+    WorkDiff(u64),
     /// One event in the log, by sequence number.
     Event(i64),
 }
@@ -94,6 +106,10 @@ impl fmt::Display for Address {
             Scope::Diff { agent, run } => write!(f, "agent/{agent}/run/{run}/diff"),
             Scope::Ask { agent, run, n } => write!(f, "agent/{agent}/run/{run}/ask/{n}"),
             Scope::View(name) => write!(f, "view/{name}"),
+            Scope::Work(id) => write!(f, "data/work/{id}"),
+            Scope::WorkAsk { work, n } => write!(f, "data/work/{work}/ask/{n}"),
+            Scope::WorkPlan(id) => write!(f, "data/work/{id}/plan"),
+            Scope::WorkDiff(id) => write!(f, "data/work/{id}/diff"),
             Scope::Event(seq) => write!(f, "event/{seq}"),
         }
     }
@@ -132,6 +148,13 @@ impl FromStr for Address {
                 n: number(n)?,
             },
             ["view", v] => Scope::View(name(v)?),
+            ["data", "work", w] => Scope::Work(number(w)?),
+            ["data", "work", w, "ask", n] => Scope::WorkAsk {
+                work: number(w)?,
+                n: number(n)?,
+            },
+            ["data", "work", w, "plan"] => Scope::WorkPlan(number(w)?),
+            ["data", "work", w, "diff"] => Scope::WorkDiff(number(w)?),
             ["event", e] => Scope::Event(
                 e.parse()
                     .ok()
@@ -179,6 +202,10 @@ mod tests {
             "colony://local/agent/lead-miner/run/12/diff",
             "colony://local/agent/lead-miner/run/3/ask/2",
             "colony://local/view/reports",
+            "colony://local/data/work/3",
+            "colony://local/data/work/3/ask/1",
+            "colony://local/data/work/3/plan",
+            "colony://local/data/work/3/diff",
             "colony://buildbox/event/42",
         ];
         for s in cases {
@@ -205,6 +232,8 @@ mod tests {
             ("colony://local/agent/x/run/01", "bad number"),
             ("colony://local/agent/x/run/-1", "bad number"),
             ("colony://local/event/0", "bad number"),
+            ("colony://local/data/work/0", "bad number"),
+            ("colony://local/data/users/1", "unknown address path"),
             (
                 "colony://local/agent/x/run/1/output",
                 "unknown address path",

@@ -52,6 +52,16 @@ const HARDENING: [&str; 11] = [
     "--init",
 ];
 
+/// Git on a job's baseline: a directory outside `/work`, and no settings but its own.
+const JOB_GIT: &str = "git --git-dir=/tmp/colony-job.git --work-tree=/work \
+                       -c user.name=colony -c user.email=colony@localhost -c core.autocrlf=false";
+/// Longest patch a job hands back, in bytes.
+const PATCH_MAX: usize = 5_000_000;
+/// What the output of [`Sandbox::bash`] ends with, before the exit code.
+const END: &str = "\\ncolony-end:";
+/// Longest one check may run, in seconds.
+const CHECK_SECS: u64 = 900;
+
 /// The podman command: `COLONY_PODMAN`, else `podman` on PATH.
 pub fn podman() -> Command {
     Command::new(std::env::var("COLONY_PODMAN").unwrap_or_else(|_| "podman".to_string()))
@@ -245,6 +255,83 @@ impl Sandbox {
         }
     }
 
+    /// Run `script` with bash in the container's `/work`, with `arg` as `$1`. Returns its
+    /// exit code and output. The script must be safe to run twice: a busy podman can lose
+    /// the output of an exec that still says it succeeded, so the output ends with a line of
+    /// its own, and is asked for again when that is missing.
+    fn bash(&self, script: &str, arg: &str) -> Result<(i32, Vec<u8>), String> {
+        let script = format!("( {script}\n) 2>&1; printf '{END}%d' $?");
+        let mut said = String::new();
+        for _ in 0..3 {
+            let out = podman()
+                .args(["exec", "-w", "/work", &self.container, "bash", "-c"])
+                .args([&script, "bash", arg])
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("podman: {e}"))?;
+            if let Some(done) = split_end(&out.stdout) {
+                return Ok(done);
+            }
+            said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        }
+        Err(format!(
+            "podman: the command's output did not arrive: {said}"
+        ))
+    }
+
+    /// Record `/work` as it is now, as what [`Sandbox::patch`] compares with. The git
+    /// directory is outside `/work`, which has none.
+    pub fn baseline(&self) -> Result<(), String> {
+        match self.bash(
+            &format!("{JOB_GIT} init -q && {JOB_GIT} add -A -f && {JOB_GIT} commit -q --allow-empty -m base"),
+            "",
+        )? {
+            (0, _) => Ok(()),
+            (_, said) => Err(format!("baseline: {}", String::from_utf8_lossy(&said).trim())),
+        }
+    }
+
+    /// What changed in `/work` since [`Sandbox::baseline`], as a git patch with binary files
+    /// in it. New files the project's `.gitignore` names are left out.
+    pub fn patch(&self) -> Result<Vec<u8>, String> {
+        let (code, out) = self.bash(
+            &format!(
+                "set -o pipefail; {JOB_GIT} add -A 2>/tmp/colony-job.err || {{ cat /tmp/colony-job.err; exit 1; }}\n\
+                 {JOB_GIT} diff --cached --binary --no-renames HEAD | head -c {}",
+                PATCH_MAX + 1
+            ),
+            "",
+        )?;
+        if out.len() > PATCH_MAX {
+            return Err(format!(
+                "the change is larger than {} MB; is build output missing from .gitignore?",
+                PATCH_MAX / 1_000_000
+            ));
+        }
+        if code == 0 {
+            return Ok(out);
+        }
+        Err(format!("patch: {}", String::from_utf8_lossy(&out).trim()))
+    }
+
+    /// The first 64 KB of a file below `/work`. `None`: it is not there.
+    pub fn read(&self, path: &str) -> Result<Option<String>, String> {
+        let (code, out) = self.bash("head -c 65536 -- \"$1\"", path)?;
+        Ok((code == 0).then(|| String::from_utf8_lossy(&out).to_string()))
+    }
+
+    /// Run a command line in `/work` through Colony's shell. Returns its exit code (124: it
+    /// ran past [`CHECK_SECS`]) and the end of what it printed.
+    pub fn check(&self, command: &str) -> Result<(i32, String), String> {
+        let (code, out) = self.bash(
+            &format!(
+                "set -o pipefail; timeout -k 5 {CHECK_SECS} colony -c \"$1\" 2>&1 | tail -c 4000"
+            ),
+            command,
+        )?;
+        Ok((code, String::from_utf8_lossy(&out).to_string()))
+    }
+
     /// Every request the proxy saw, in order.
     pub fn verdicts(&self) -> Vec<Verdict> {
         let Ok(out) = run(podman().args(["logs", &self.proxy])) else {
@@ -386,6 +473,17 @@ fn copy_without_secrets(
     Ok(())
 }
 
+/// Split the exit code off the end of [`Sandbox::bash`]'s output. `None`: it is not all there.
+fn split_end(out: &[u8]) -> Option<(i32, Vec<u8>)> {
+    let end = b"\ncolony-end:";
+    let at = out.windows(end.len()).rposition(|w| w == end)?;
+    let code = std::str::from_utf8(&out[at + end.len()..])
+        .ok()?
+        .parse()
+        .ok()?;
+    Some((code, out[..at].to_vec()))
+}
+
 fn parse_verdicts(text: &str) -> Vec<Verdict> {
     text.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
@@ -423,6 +521,15 @@ pub fn check_grant(grant: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_without_its_end_is_not_taken_for_empty() {
+        assert_eq!(split_end(b"a\n\ncolony-end:3"), Some((3, b"a\n".to_vec())));
+        assert_eq!(split_end(b"\ncolony-end:0"), Some((0, Vec::new())));
+        assert_eq!(split_end(b""), None);
+        assert_eq!(split_end(b"half a pat"), None);
+        assert_eq!(split_end(b"a\ncolony-end:"), None);
+    }
 
     #[test]
     fn a_runs_objects_are_named_after_it() {

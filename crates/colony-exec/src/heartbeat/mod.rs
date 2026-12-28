@@ -105,6 +105,83 @@ pub fn resume_agent(name: &str, actor: &str) -> Result<HeartbeatRun, HeartbeatEr
     )?
 }
 
+/// A job for a named agent: one run on a directory and a brief of its own, in place of its
+/// charter and workdir. The factory line runs its stations this way.
+#[derive(Debug, Clone)]
+pub struct Job {
+    /// Copied into the run's container as `/work`. The run never writes to it.
+    pub dir: PathBuf,
+    /// The podman image to run in.
+    pub image: String,
+    /// The hosts it may reach.
+    pub grants: Vec<String>,
+    /// The system prompt.
+    pub system: String,
+    /// What to do, sent as the first message.
+    pub brief: String,
+    /// Files below `/work` to hand back.
+    pub read: Vec<String>,
+    /// Hand back what it changed.
+    pub patch: bool,
+}
+
+/// What a job's run handed back.
+#[derive(Debug, Clone, Default)]
+pub struct JobResult {
+    /// The run's address.
+    pub address: String,
+    /// Everything the model wrote.
+    pub text: String,
+    /// Each file of [`Job::read`]. `None`: it is not there.
+    pub files: Vec<Option<String>>,
+    /// What it changed, as a git patch. Empty when it changed nothing.
+    pub patch: Vec<u8>,
+}
+
+/// Run a job as the next run of the named agent `name`, which must be sleeping. The run is
+/// logged and reported as a beat is, under the agent's own limits. A job cannot ask you
+/// anything: nothing resumes it. An error is a run that did not finish, already answered.
+pub fn run_job(
+    log: &EventLog,
+    actor: &str,
+    name: &str,
+    job: &Job,
+) -> Result<JobResult, HeartbeatError> {
+    let callback = DEFAULT_AGENT_CALLBACK
+        .get()
+        .cloned()
+        .ok_or_else(|| HeartbeatError::NoProvider("no agent callback configured".to_string()))?;
+    let mut beat = agent_beat::start(log, actor, name)?;
+    let config = beat.take_job(job);
+    let mut result = JobResult {
+        address: beat.address(),
+        ..JobResult::default()
+    };
+    let mut collected = Ok(());
+    let (outcome, evidence) = in_sandbox(
+        log,
+        actor,
+        &beat,
+        config,
+        &job.dir,
+        &job.brief,
+        &*callback,
+        Some((job, &mut result, &mut collected)),
+    );
+    // A run whose work could not be collected did not finish.
+    let outcome = outcome.and_then(|run| collected.map(|()| run));
+    agent_beat::finish(log, actor, &beat, HEARTBEAT_ANSWERED, &outcome, evidence)?;
+    let run = outcome?;
+    if matches!(
+        run.status,
+        HeartbeatStatus::Timeout | HeartbeatStatus::Error
+    ) {
+        return Err(HeartbeatError::Agent(run.raw_output));
+    }
+    result.text = run.raw_output;
+    Ok(result)
+}
+
 /// Run a beat (or a resumed run) of a named agent: in a fresh container if it has an image,
 /// then answer it. The outer error is the log's; the inner one is the run's, already answered.
 // ponytail: a resumed run gets a fresh container, so what the parked part wrote is gone; keep the
@@ -115,12 +192,30 @@ fn run_beat(
     actor: &str,
     beat: &agent_beat::Beat,
     kind: &str,
-    mut config: HeartbeatConfig,
+    config: HeartbeatConfig,
     path: &Path,
     body: &str,
     callback: &AgentCallback,
 ) -> Result<Result<HeartbeatRun, HeartbeatError>, HeartbeatError> {
-    let (outcome, evidence) = match agent_beat::open_sandbox(log, actor, beat) {
+    let (outcome, evidence) = in_sandbox(log, actor, beat, config, path, body, callback, None);
+    agent_beat::finish(log, actor, beat, kind, &outcome, evidence)?;
+    Ok(outcome)
+}
+
+/// Call the agent, inside its container if it has an image, and collect what the container
+/// saw and changed. For a job, also what it hands back.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn in_sandbox(
+    log: &EventLog,
+    actor: &str,
+    beat: &agent_beat::Beat,
+    mut config: HeartbeatConfig,
+    path: &Path,
+    body: &str,
+    callback: &AgentCallback,
+    job: Option<(&Job, &mut JobResult, &mut Result<(), HeartbeatError>)>,
+) -> (Result<HeartbeatRun, HeartbeatError>, Vec<String>) {
+    match agent_beat::open_sandbox(log, actor, beat) {
         Err(e) => (Err(e), Vec::new()),
         Ok(sandbox) => {
             config.container = sandbox.as_ref().map(|s| s.container.clone());
@@ -138,14 +233,29 @@ fn run_beat(
                     "the run's container stopped mid-run; the run was ended".to_string(),
                 ));
             }
-            let evidence = sandbox
-                .map(|s| agent_beat::close_sandbox(log, actor, beat, &s))
-                .unwrap_or_default();
+            let Some(sandbox) = sandbox else {
+                return (outcome, Vec::new());
+            };
+            let diff = match job {
+                None => sandbox.diff(),
+                Some((job, result, collected)) => {
+                    match job.read.iter().map(|f| sandbox.read(f)).collect() {
+                        Ok(files) => result.files = files,
+                        Err(e) => *collected = Err(HeartbeatError::Agent(e)),
+                    }
+                    if job.patch {
+                        match sandbox.patch() {
+                            Ok(patch) => result.patch = patch,
+                            Err(e) => *collected = Err(HeartbeatError::Agent(e)),
+                        }
+                    }
+                    Ok(String::from_utf8_lossy(&result.patch).to_string())
+                }
+            };
+            let evidence = agent_beat::close_sandbox(log, actor, beat, &sandbox, diff);
             (outcome, evidence)
         }
-    };
-    agent_beat::finish(log, actor, beat, kind, &outcome, evidence)?;
-    Ok(outcome)
+    }
 }
 
 /// Answer every run that died with the daemon. Call it when the daemon starts, before any
@@ -617,11 +727,12 @@ mod agent_beat {
     use colony_tuple::{Address, EventLog, Scope};
     use serde_json::json;
 
-    use super::{db_error, HeartbeatError, HeartbeatRun, HeartbeatStatus};
+    use super::{db_error, HeartbeatConfig, HeartbeatError, HeartbeatRun, HeartbeatStatus, Job};
     use super::{HEARTBEAT_ANSWERED, HEARTBEAT_FIRED};
     use crate::agents::{
-        self, AgentSpec, AgentState, Agents, Report, AGENT_STATE_CHANGED, CONTAINER_REMOVED,
-        CONTAINER_STARTED, DIFF_RECORDED, NETWORK_BLOCKED, OUTPUT_RECORDED, REPORT_POSTED,
+        self, AgentSpec, AgentState, Agents, Report, ReportStatus, AGENT_STATE_CHANGED,
+        CONTAINER_REMOVED, CONTAINER_STARTED, DIFF_RECORDED, NETWORK_BLOCKED, OUTPUT_RECORDED,
+        REPORT_POSTED,
     };
     use crate::sandbox::Sandbox;
 
@@ -638,6 +749,43 @@ mod agent_beat {
         fired: i64,
         /// The number its first output takes.
         first_output: u64,
+        /// It is a job: its container keeps a baseline, and it cannot ask.
+        job: bool,
+    }
+
+    impl Beat {
+        /// Make this beat a job's: the job's directory, image and hosts, the agent's limits.
+        pub(super) fn take_job(&mut self, job: &Job) -> HeartbeatConfig {
+            self.job = true;
+            self.spec.workdir.clone_from(&job.dir);
+            self.spec.image = Some(job.image.clone());
+            self.spec.grants.clone_from(&job.grants);
+            HeartbeatConfig {
+                mode: self.spec.mode,
+                notify: false,
+                timeout_secs: self.spec.timeout_secs,
+                max_tool_calls: self.spec.max_tool_calls,
+                token_budget: self.spec.token_budget,
+                workdir: Some(job.dir.clone()),
+                job: Some(job.system.clone()),
+                ..HeartbeatConfig::default()
+            }
+        }
+
+        pub(super) fn address(&self) -> String {
+            agents::run_address(&self.name, self.run).to_string()
+        }
+    }
+
+    /// A station's report never waits on you: the line asks for it.
+    fn for_the_line(report: &mut Report) {
+        report.asks.clear();
+        if matches!(
+            report.status,
+            ReportStatus::Blocked | ReportStatus::NeedsYou
+        ) {
+            report.status = ReportStatus::Attention;
+        }
     }
 
     /// A parked run going on.
@@ -720,13 +868,11 @@ mod agent_beat {
                 )
                 .map_err(db_error)?;
             let evidence = vec![format!("colony://local/event/{answered}")];
-            post(
-                log,
-                actor,
-                &run_addr,
-                answered,
-                Report::from_output(&why, true, evidence),
-            )?;
+            let mut report = Report::from_output(&why, true, evidence);
+            if agent.spec.on_work {
+                for_the_line(&mut report);
+            }
+            post(log, actor, &run_addr, answered, report)?;
             return Err(agent_err(why));
         }
         log.append(
@@ -754,6 +900,7 @@ mod agent_beat {
             messages: agent.messages.clone(),
             fired,
             first_output: 1,
+            job: false,
         })
     }
 
@@ -859,6 +1006,7 @@ mod agent_beat {
                 messages: Vec::new(),
                 fired: changed,
                 first_output: outputs + 1,
+                job: false,
             },
             answers: answers.iter().map(|a| a.text.clone()).collect(),
             report,
@@ -883,6 +1031,15 @@ mod agent_beat {
             &beat.spec.workdir,
             &beat.spec.grants,
         )
+        .and_then(|sandbox| {
+            if beat.job {
+                sandbox.baseline().map_err(|e| {
+                    sandbox.remove();
+                    e
+                })?;
+            }
+            Ok(sandbox)
+        })
         .map_err(|e| agent_err(format!("the run's container did not start: {e}")))?;
         let run_addr = agents::run_address(&beat.name, beat.run);
         let data = json!({ "container": sandbox.container, "image": image, "grants": beat.spec.grants, "skipped": sandbox.skipped });
@@ -906,9 +1063,9 @@ mod agent_beat {
         actor: &str,
         beat: &Beat,
         sandbox: &Sandbox,
+        diff: Result<String, String>,
     ) -> Vec<String> {
         let verdicts = sandbox.verdicts();
-        let diff = sandbox.diff();
         sandbox.remove();
         let run_addr = agents::run_address(&beat.name, beat.run);
         let mut evidence = Vec::new();
@@ -1001,7 +1158,7 @@ mod agent_beat {
             .rfind(|e| e.kind == HEARTBEAT_FIRED)
             .map(|e| e.seq);
 
-        if agent.spec.image.is_some() {
+        if agent.spec.image.is_some() || agent.spec.on_work {
             let sandbox = Sandbox::named(&agent.name, agent.runs);
             sandbox.remove();
             if count(CONTAINER_STARTED) > count(CONTAINER_REMOVED) {
@@ -1043,13 +1200,11 @@ mod agent_beat {
                 )
                 .map_err(db_error)?;
             let evidence = vec![format!("colony://local/event/{answered}")];
-            post(
-                log,
-                actor,
-                &run_addr,
-                answered,
-                Report::from_output(why, true, evidence),
-            )?;
+            let mut report = Report::from_output(why, true, evidence);
+            if agent.spec.on_work {
+                for_the_line(&mut report);
+            }
+            post(log, actor, &run_addr, answered, report)?;
             tracing::warn!(
                 "{}: run {} died with the daemon; answered missed",
                 agent.name,
@@ -1154,6 +1309,9 @@ mod agent_beat {
         let mut answer = answer;
         evidence.extend(sandbox_evidence);
         let mut report = Report::from_output(&text, missed, evidence);
+        if beat.job {
+            for_the_line(&mut report);
+        }
         // An idle run that asks something still needs you.
         if !report.asks.is_empty() {
             answer["outcome"] = json!("needs_you");
@@ -1260,6 +1418,7 @@ mod tests {
                 daily_tokens: 1000,
                 image: None,
                 grants: vec![],
+                on_work: false,
             };
             let agent = agent_address("a");
             log.append(

@@ -33,6 +33,10 @@ use colony_exec::heartbeat::{
 const CONTINUE: &str = "Continue the checklist using the tool results above. \
                         Finish with one PASS, WARN or ALERT line per item.";
 
+/// The same, for a job.
+const CONTINUE_JOB: &str = "Go on with the job using the tool results above. When it is done, \
+                            finish with the lines your instructions ask for.";
+
 /// Install this module's `run` as the agent callback for every heartbeat scheduler in this
 /// process.
 pub fn install() {
@@ -76,14 +80,26 @@ async fn run_agent(
         .canonicalize()
         .map_err(HeartbeatError::Io)?;
     let cwd = if let Some(container) = &config.container {
-        *agent.tools_mut() = container_tools(container);
+        let longest = if config.job.is_some() {
+            JOB_SHELL_TIMEOUT
+        } else {
+            SHELL_TIMEOUT
+        };
+        *agent.tools_mut() = container_tools(container, longest);
         "/work".to_string()
     } else {
         *agent.tools_mut() = unattended_tools(config.mode, &root);
         root.display().to_string()
     };
 
-    let prompt = build_checklist_prompt(checklist, None, &cwd, None);
+    let (prompt, go_on) = if config.job.is_some() {
+        (checklist.to_string(), CONTINUE_JOB)
+    } else {
+        (
+            build_checklist_prompt(checklist, None, &cwd, None),
+            CONTINUE,
+        )
+    };
     let limit = Duration::from_secs(config.timeout_secs);
 
     // Set from outside (a watch on the run's container) to stop the run now.
@@ -96,7 +112,7 @@ async fn run_agent(
         }
     };
     let finished = tokio::select! {
-        r = tokio::time::timeout(limit, turns(&mut agent, prompt)) => Some(r),
+        r = tokio::time::timeout(limit, turns(&mut agent, prompt, go_on)) => Some(r),
         () = cancelled => None,
     };
     let (status, raw_output) = match finished {
@@ -149,7 +165,7 @@ async fn run_agent(
 
 /// Turn the model until it stops calling tools, runs out of tool calls or budget.
 /// Returns everything the model wrote.
-async fn turns(agent: &mut Agent, prompt: String) -> crate::Result<String> {
+async fn turns(agent: &mut Agent, prompt: String, go_on: &str) -> crate::Result<String> {
     let max_calls = agent.config().max_tool_calls.unwrap_or(u32::MAX);
     let mut input = prompt;
     let mut output = String::new();
@@ -171,16 +187,22 @@ async fn turns(agent: &mut Agent, prompt: String) -> crate::Result<String> {
         {
             return Ok(output);
         }
-        input = CONTINUE.to_string();
+        input = go_on.to_string();
     }
 }
 
 fn agent_config(config: &HeartbeatConfig) -> AgentConfig {
     AgentConfig {
-        system_prompt: build_system_prompt(),
+        system_prompt: config.job.clone().unwrap_or_else(build_system_prompt),
         token_budget: Some(TokenBudget::new(u64::from(config.token_budget))),
         max_tool_calls: Some(config.max_tool_calls),
         echo_stream: false,
+        // A job writes whole files in one tool call.
+        max_tokens: if config.job.is_some() {
+            JOB_REPLY_TOKENS
+        } else {
+            AgentConfig::default().max_tokens
+        },
         ..AgentConfig::default()
     }
 }
@@ -205,11 +227,12 @@ fn unattended_tools(mode: SecurityMode, root: &Path) -> ToolRegistry {
 }
 
 /// The tools a run in a container gets: `shell`, there.
-fn container_tools(container: &str) -> ToolRegistry {
+fn container_tools(container: &str, timeout: Duration) -> ToolRegistry {
     let mut tools = ToolRegistry::new();
     tools.register_tool(
         Box::new(ContainerShell {
             container: container.to_string(),
+            timeout,
         }),
         ToolClassification::Programmatic,
     );
@@ -218,12 +241,18 @@ fn container_tools(container: &str) -> ToolRegistry {
 
 /// Longest a `shell` command may run.
 const SHELL_TIMEOUT: Duration = Duration::from_secs(120);
+/// The same in a job, which builds and tests.
+const JOB_SHELL_TIMEOUT: Duration = Duration::from_secs(600);
+/// Most tokens in one reply of a job's model.
+const JOB_REPLY_TOKENS: u32 = 16_384;
 /// Most bytes of a command's stdout, and of its stderr, the model gets.
 const SHELL_OUTPUT_MAX: u64 = 16 * 1024;
 
 /// Runs a command in the run's container through Colony's shell (`colony -c`).
 struct ContainerShell {
     container: String,
+    /// Longest a command may run.
+    timeout: Duration,
 }
 
 /// Read at most `SHELL_OUTPUT_MAX` bytes. `true` if there was more.
@@ -282,11 +311,11 @@ impl Tool for ContainerShell {
                 tokio::join!(capped(child.stdout.take()), capped(child.stderr.take()));
             (stdout, stderr, more_out || more_err)
         };
-        let Ok((stdout, stderr, truncated)) = tokio::time::timeout(SHELL_TIMEOUT, run).await else {
+        let Ok((stdout, stderr, truncated)) = tokio::time::timeout(self.timeout, run).await else {
             let _ = child.kill().await;
             return Ok(ToolOutput::failure(format!(
                 "stopped: the command ran past {}s",
-                SHELL_TIMEOUT.as_secs()
+                self.timeout.as_secs()
             )));
         };
         if truncated {

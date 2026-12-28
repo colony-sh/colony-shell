@@ -68,6 +68,10 @@ pub struct HeartbeatConfig {
     /// Set to stop the run at once. Set by the scheduler, never by the checklist.
     #[serde(skip)]
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Set for a job ([`run_job`](super::run_job)): its system prompt, in place of the
+    /// heartbeat's. The body is then the job's brief, sent as it is.
+    #[serde(skip)]
+    pub job: Option<String>,
 }
 
 impl Default for HeartbeatConfig {
@@ -82,6 +86,7 @@ impl Default for HeartbeatConfig {
             workdir: None,
             container: None,
             cancel: None,
+            job: None,
         }
     }
 }
