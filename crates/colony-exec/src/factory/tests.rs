@@ -6,7 +6,7 @@ use super::line::{builder_brief, read_plan, read_verdicts};
 use super::*;
 use crate::agents::answer_ask;
 
-fn log() -> (tempfile::TempDir, EventLog) {
+pub(super) fn log() -> (tempfile::TempDir, EventLog) {
     let dir = tempfile::tempdir().unwrap();
     let log = EventLog::open(&dir.path().join("m.db")).unwrap();
     (dir, log)
@@ -27,7 +27,7 @@ fn sh(dir: &Path, script: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-fn repo(dir: &Path) -> PathBuf {
+pub(super) fn repo(dir: &Path) -> PathBuf {
     let repo = dir.join("repo");
     std::fs::create_dir(&repo).unwrap();
     sh(
@@ -47,12 +47,16 @@ fn moved(log: &EventLog, data: Value) {
 }
 
 fn ask(log: &EventLog, n: u64, options: &[&str]) -> String {
-    let address = format!("colony://local/data/work/1/ask/{n}");
+    ask_on(log, 1, n, options)
+}
+
+pub(super) fn ask_on(log: &EventLog, id: u64, n: u64, options: &[&str]) -> String {
+    let address = format!("colony://local/data/work/{id}/ask/{n}");
     let report = json!({
         "headline": "h", "status": "needs_you", "body": "b", "evidence": [], "view": "reports",
         "asks": [{ "address": address, "question": "q", "options": options }],
     });
-    emit(log, &work_address(1), REPORT_POSTED, report);
+    emit(log, &work_address(id), REPORT_POSTED, report);
     address
 }
 

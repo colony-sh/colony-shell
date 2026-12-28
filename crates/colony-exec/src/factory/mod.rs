@@ -11,6 +11,8 @@
 //!
 //! Work is filed by you, or found and staged by the scout ([`scout`]), which waits for you.
 //!
+//! You can also tell the coordinator what you want, in words ([`chat`]).
+//!
 //! What the line does not take an agent's word for:
 //!
 //! - A station works on a copy in its container. What it changed comes back as a patch, which
@@ -20,7 +22,9 @@
 //! - Your branch moves only when you answer `merge`, and only by fast-forward to a commit
 //!   whose checks passed with your branch already merged in.
 
+pub mod chat;
 mod cli;
+mod facts;
 mod git;
 mod line;
 pub mod scout;
@@ -117,6 +121,7 @@ pub struct Filing {
     #[serde(default)]
     pub grants: Vec<String>,
     /// Where the scout found it: `issue#12`, `ci:Test@1a2b3c4d5e` or `todo:src/a.rs@<line>`.
+    /// `chat@<message>`: you asked the coordinator for it.
     /// `None`: you filed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -192,6 +197,9 @@ pub struct Step {
     pub at: i64,
     pub state: State,
     pub why: String,
+    /// It came here because something failed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// One piece of work, as the log says it is.
@@ -249,6 +257,7 @@ pub struct Work {
     by_id: BTreeMap<u64, Item>,
     /// The repositories the scout looks through.
     pub watches: BTreeMap<PathBuf, scout::Watch>,
+    pub chat: chat::Chat,
 }
 
 impl Work {
@@ -268,7 +277,7 @@ impl Work {
 
     /// Fold one event in. A move applies only from the state it names.
     pub fn apply(&mut self, ev: &Event) {
-        if scout::apply(&mut self.watches, ev) {
+        if scout::apply(&mut self.watches, ev) || self.chat.apply(ev) {
             return;
         }
         let Some(scope) = ev
@@ -311,6 +320,7 @@ impl Work {
                     at: ev.at_ms,
                     state,
                     why: format!("filed by {}", ev.actor),
+                    failed: false,
                 }],
                 filed: ev.seq,
             });
@@ -364,6 +374,18 @@ impl Work {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Item> {
         self.by_id.values()
     }
+
+    /// In the order the line takes it: what you put first, then oldest first.
+    fn queue(&self) -> Vec<&Item> {
+        let mut all: Vec<&Item> = self.iter().collect();
+        all.sort_by_key(|i| self.rank(i.id));
+        all
+    }
+
+    fn rank(&self, id: u64) -> usize {
+        let order = &self.chat.order;
+        order.iter().position(|w| *w == id).unwrap_or(order.len())
+    }
 }
 
 impl Item {
@@ -399,6 +421,7 @@ impl Item {
             at,
             state: m.to,
             why: m.why,
+            failed: m.failed,
         });
     }
 }
@@ -517,32 +540,39 @@ fn revision(answer: &str) -> Option<&str> {
     (word.trim().eq_ignore_ascii_case(REVISE) && !what.is_empty()).then_some(what)
 }
 
-/// Every piece of work as the ADE socket sends it, newest first.
+impl Item {
+    fn json(&self) -> serde_json::Value {
+        json!({
+            "id": self.id,
+            "address": self.address().to_string(),
+            "title": self.filing.title,
+            "brief": self.filing.brief,
+            "repo": self.filing.repo,
+            "base": self.filing.base,
+            "source": self.filing.source,
+            "branch": self.branch(),
+            "state": self.state,
+            "active": self.active,
+            "fails": self.fails,
+            "ask": self.open_ask(),
+            "has_plan": self.plan.is_some(),
+            "plan": self.plan,
+            "has_diff": self.commit.is_some(),
+            "history": self.history,
+        })
+    }
+}
+
+/// Every piece of work as the ADE socket sends it, newest first. `rank` is its place in what
+/// you put first.
 pub fn list_json(log: &EventLog) -> Result<serde_json::Value, String> {
     let work = Work::from_log(log)?;
-    Ok(work
-        .iter()
-        .rev()
-        .map(|i| {
-            json!({
-                "id": i.id,
-                "address": i.address().to_string(),
-                "title": i.filing.title,
-                "brief": i.filing.brief,
-                "repo": i.filing.repo,
-                "base": i.filing.base,
-                "source": i.filing.source,
-                "branch": i.branch(),
-                "state": i.state,
-                "active": i.active,
-                "fails": i.fails,
-                "ask": i.open_ask(),
-                "has_plan": i.plan.is_some(),
-                "has_diff": i.commit.is_some(),
-                "history": i.history,
-            })
-        })
-        .collect())
+    let ranked = |i: &Item| {
+        let mut data = i.json();
+        data["rank"] = json!(work.chat.order.iter().position(|w| *w == i.id));
+        data
+    };
+    Ok(work.iter().rev().map(ranked).collect())
 }
 
 /// The directory a piece of work's worktree and exports are in.
