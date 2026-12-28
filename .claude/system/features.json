@@ -1989,7 +1989,7 @@
     {
       "id": "F097",
       "name": "The factory line: work goes plan, build, verify, merge, and a scout stages it",
-      "description": "factory new files work against a repository. The daemon moves it through a planner, a builder and a verifier, each an agent in its own container, with a person answering at the plan gate and the merge gate. The builder is never told the verifier's scenarios. factory watch has a scout look through GitHub issues, failing CI and TODOs and stage finds, which wait for factory start. ADE methods work and file.",
+      "description": "factory new files work against a repository. The daemon moves it through a planner, a builder and a verifier, each an agent in its own container, with a person answering at the plan gate and the merge gate. The builder is never told the verifier's scenarios. factory watch has a scout look through GitHub issues, failing CI and TODOs and stage finds, which wait for factory start. You can also tell the coordinator what you want: it answers from the factory's state, stages work, draws dashboards the daemon counts, and proposes the rest for a yes. ADE methods work, file, chat, say, decide, end_direction, keep_dashboard, remove_dashboard and query.",
       "status": "complete",
       "priority": 1,
       "dependencies": [
@@ -2000,6 +2000,7 @@
       "notes": [
         "Started 2026-12-28: asked by the human; design in colony-sh/colony docs/superpowers/specs/2026-12-28-software-factory-design.md",
         "Scout added 2026-12-28 at the human's word: issues, failing CI and TODOs",
+        "Coordinator added 2026-12-28 at the human's word; design in colony-sh/colony docs/superpowers/specs/2026-12-28-factory-coordinator-design.md",
         "Not deployed to the soak binaries; not yet run on a real model"
       ]
     },

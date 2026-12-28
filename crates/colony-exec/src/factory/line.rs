@@ -8,8 +8,8 @@ use colony_tuple::{Address, EventLog, Scope};
 use serde_json::json;
 
 use super::{
-    scout, tree_of, Export, Filing, Item, Move, Plan, State, Work, APPROVE, DROP, FAILS_MAX, MERGE,
-    PLAN_RECORDED, RETRY, REVISE, START, WORK_MOVED, WORK_RELEASED, WORK_STARTED,
+    chat, scout, tree_of, Export, Filing, Item, Move, Plan, State, Work, APPROVE, DROP, FAILS_MAX,
+    MERGE, PLAN_RECORDED, RETRY, REVISE, START, WORK_MOVED, WORK_RELEASED, WORK_STARTED,
 };
 use crate::agents::{
     AgentSpec, AgentState, Agents, Ask, Report, ReportStatus, AGENT_CREATED, DIFF_RECORDED,
@@ -75,6 +75,14 @@ pub(super) const SCOUT: Station = Station {
     max_tool_calls: 80,
     token_budget: 1_000_000,
 };
+pub(super) const COORDINATOR: Station = Station {
+    agent: "factory-coordinator",
+    does: "Answers you about the factory, stages what you ask for and proposes the rest.",
+    system: include_str!("coordinator.md"),
+    timeout_secs: 10 * 60,
+    max_tool_calls: 40,
+    token_budget: 300_000,
+};
 /// Most tokens one station uses in a day.
 const DAILY_TOKENS: u64 = 10_000_000;
 
@@ -97,6 +105,8 @@ pub struct Line {
     agents: Agents,
     /// What each station is on, by the station's name.
     running: Running,
+    /// The last of your messages the coordinator was given.
+    heard: i64,
 }
 
 type Running = HashMap<&'static str, (Task, JoinHandle<()>)>;
@@ -106,6 +116,8 @@ enum Task {
     Step(Box<Item>),
     /// Looking through a repository.
     Scout(PathBuf),
+    /// Answering your messages up to this one.
+    Chat(i64),
 }
 
 impl Line {
@@ -136,15 +148,17 @@ impl Line {
                 match task {
                     Task::Step(item) => step_failed(log, &item, why)?,
                     Task::Scout(repo) => scout::ended(log, &repo, why, false)?,
+                    Task::Chat(upto) => chat::failed(log, upto, why)?,
                 }
             }
         }
         self.start_scout(log)?;
+        self.start_chat(log)?;
         if !changed {
             return Ok(());
         }
         let work = &self.work;
-        for item in work.iter().filter(|i| i.active.is_none()) {
+        for item in work.queue().into_iter().filter(|i| i.active.is_none()) {
             match item.state {
                 State::Staged | State::PlanGate | State::MergeGate | State::Stuck => {
                     gate(log, item)?;
@@ -191,6 +205,27 @@ impl Line {
         });
         self.running
             .insert(SCOUT.agent, (Task::Scout(repo), thread));
+        Ok(())
+    }
+}
+
+impl Line {
+    /// Give the coordinator what you said since it last looked. An answer the last daemon did
+    /// not finish starts over, as nothing says it was given.
+    fn start_chat(&mut self, log: &EventLog) -> Result<(), String> {
+        let Some(upto) = self.work.chat.waiting().filter(|m| *m > self.heard) else {
+            return Ok(());
+        };
+        if !ready(log, &self.agents, &self.running, &COORDINATOR)? {
+            return Ok(());
+        }
+        self.heard = upto;
+        let thread = std::thread::spawn(move || {
+            let log = EventLog::open_default().expect("the event log opens");
+            chat::respond(&log, upto).expect("the log takes the answer");
+        });
+        self.running
+            .insert(COORDINATOR.agent, (Task::Chat(upto), thread));
         Ok(())
     }
 }
@@ -564,6 +599,7 @@ fn plan(log: &EventLog, item: &Item) -> Result<Next, String> {
         item.filing.brief,
         hosts(&item.filing)
     );
+    brief.push_str(&Work::from_log(log)?.chat.directions(repo));
     if let Some(plan) = &item.plan {
         brief.push_str(&format!(
             "\n# The plan so far\n\n/work holds what was built from it, if anything. Write all three files again, \
