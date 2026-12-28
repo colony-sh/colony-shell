@@ -123,9 +123,11 @@ fn router(log_path: Arc<std::path::PathBuf>, hosts: Arc<Vec<String>>) -> Router 
 /// One report in the feed.
 #[derive(Debug, Serialize)]
 pub struct Item {
-    /// The run's address.
+    /// The run's address, or the piece of work's.
     pub address: String,
+    /// `factory` for a piece of work.
     pub agent: String,
+    /// The piece of work's number, for one.
     pub run: u64,
     /// When it was posted, Unix ms.
     pub at: i64,
@@ -186,8 +188,10 @@ pub fn read_feed(log: &EventLog) -> Result<Feed, String> {
                 return None;
             }
             let addr: Address = ev.subject.as_deref()?.parse().ok()?;
-            let Scope::Run { agent, run } = addr.scope.clone() else {
-                return None;
+            let (agent, run) = match &addr.scope {
+                Scope::Run { agent, run } => (agent.clone(), *run),
+                Scope::Work(id) => ("factory".to_string(), *id),
+                _ => return None,
             };
             Some(Item {
                 address: addr.to_string(),
@@ -350,11 +354,13 @@ pub fn resolve(
     addr: &Address,
 ) -> Result<Option<Resolved>, colony_tuple::StorageError> {
     Ok(match &addr.scope {
-        Scope::Output { .. } | Scope::Diff { .. } => log.latest(addr)?.and_then(|ev| {
-            ev.data["content"]
-                .as_str()
-                .map(|t| Resolved::Text(t.to_string()))
-        }),
+        Scope::Output { .. } | Scope::Diff { .. } | Scope::WorkPlan(_) | Scope::WorkDiff(_) => {
+            log.latest(addr)?.and_then(|ev| {
+                ev.data["content"]
+                    .as_str()
+                    .map(|t| Resolved::Text(t.to_string()))
+            })
+        }
         Scope::Event(seq) => log.get(*seq)?.map(|ev| Resolved::Json(event_json(&ev))),
         // A view is its reports, oldest first, as `colony open` lists them.
         Scope::View(name) => {
@@ -370,7 +376,11 @@ pub fn resolve(
                 ))
             })
         }
-        Scope::Agent(_) | Scope::Run { .. } | Scope::Ask { .. } => {
+        Scope::Agent(_)
+        | Scope::Run { .. }
+        | Scope::Ask { .. }
+        | Scope::Work(_)
+        | Scope::WorkAsk { .. } => {
             let events = log.about(addr)?;
             (!events.is_empty()).then(|| {
                 Resolved::Json(serde_json::Value::Array(

@@ -37,6 +37,7 @@ use colony_exec::agents::{self, AgentState, Agents};
 use colony_exec::events::{
     daemon_pid_path, evaluate_filter, parse_filter, EventListener, EventRegistry, FilterExpr,
 };
+use colony_exec::factory;
 use colony_exec::heartbeat::{self, HeartbeatScheduler};
 use colony_tuple::EventLog;
 use handler::{make_handler_run, spawn_handler};
@@ -253,8 +254,13 @@ async fn run_event_loop(
         Ok(_) => {}
         Err(e) => warn!("Failed to recover dead runs: {e}"),
     }
+    // After the runs: a released piece of work finds its station asleep.
+    if let Err(e) = factory::recover(log) {
+        warn!("Failed to release the factory's work: {e}");
+    }
     let mut heartbeats = Heartbeats::default();
     heartbeats.catch_up(log);
+    let mut line = factory::Line::default();
     let mut listeners = load_listeners(registry);
     let mut compiled_filters: HashMap<String, FilterExpr> = compile_filters(&listeners);
     let mut last_seen_id: i64 = get_max_rowid(tuple_db);
@@ -295,6 +301,9 @@ async fn run_event_loop(
         }
 
         heartbeats.catch_up(log);
+        if let Err(e) = line.catch_up(log) {
+            warn!("Factory line: {e}");
+        }
 
         // Prune old runs periodically
         if last_prune.elapsed() > Duration::from_secs(PRUNE_INTERVAL_SECS) {
@@ -582,6 +591,8 @@ impl Heartbeats {
         let resuming = &self.resuming;
         let awake = |a: &agents::AgentRecord| {
             matches!(a.state, AgentState::Sleeping | AgentState::Running)
+                // A station of the factory line runs when there is work, not on a beat.
+                && !a.spec.on_work
                 && !resuming.contains_key(&a.name)
         };
         let agents = &self.agents;

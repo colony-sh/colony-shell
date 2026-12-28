@@ -14,13 +14,15 @@
 //! | Method | Params | Result |
 //! |---|---|---|
 //! | `hello` | | `{protocol, pid, viewport}` |
-//! | `agents` | | every agent: `{name, state, every_secs, next_beat, runs, image, grants, open_asks, notes, proposed_notes, messages}` |
+//! | `agents` | | every agent: `{name, state, every_secs, on_work, next_beat, runs, image, grants, open_asks, notes, proposed_notes, messages}` |
 //! | `feed` | | what the viewport shows: `{needs_you, feed}` |
 //! | `open` | `{address}` | `{text}` for an output or diff, else `{json}` |
 //! | `answer` | `{ask, answer}` | `{seq}`; the log names the answer's actor `ade`. A proposed note's address takes `keep` or `drop` |
 //! | `pause`, `resume`, `retire` | `{agent}` | `{seq}`, as the shell's `agent pause`, `agent resume` and `agent retire` |
 //! | `run` | `{agent}` | `{seq}`; a sleeping agent's next beat fires now |
 //! | `message` | `{agent, message}` | `{seq}`; its next run's prompt ends with the message |
+//! | `work` | | every piece of work on the factory line, newest first, with its history |
+//! | `file` | `{repo, title, brief?}` | `{id, address}`; files a piece of work, on the branch checked out in `repo` |
 //! | `subscribe` | `{after?}` | `{subscribed: true}`, then `{"id", "event": {...}}` for every event after `after` (default: the newest), as it is appended, until the connection closes |
 //!
 //! A connection that subscribes sends nothing more; open another for requests.
@@ -171,6 +173,7 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
                             "address": a.address().to_string(),
                             "state": a.state,
                             "every_secs": a.spec.every_secs,
+                            "on_work": a.spec.on_work,
                             "next_beat": a.next_beat_ms(),
                             "runs": a.runs,
                             "image": a.spec.image,
@@ -214,6 +217,13 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
         "message" => Ok(json!({
             "seq": leave_message(log, "ade", text("agent")?, text("message")?)?
         })),
+        "work" => crate::factory::list_json(log),
+        "file" => {
+            let mut filing = crate::factory::Filing::new(text("repo")?, text("title")?);
+            filing.brief = params["brief"].as_str().unwrap_or_default().to_string();
+            let id = crate::factory::file(log, "ade", filing)?;
+            Ok(json!({ "id": id, "address": crate::factory::work_address(id).to_string() }))
+        }
         "" => Err("missing method".to_string()),
         other => Err(format!("unknown method '{other}'")),
     }
