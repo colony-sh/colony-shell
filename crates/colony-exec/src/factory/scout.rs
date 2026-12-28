@@ -256,6 +256,7 @@ fn brief(
         },
         hosts(filing)
     );
+    out.push_str(&work.chat.directions(&filing.repo));
     for note in notes {
         out.push_str(&format!("\n{note}\n"));
     }

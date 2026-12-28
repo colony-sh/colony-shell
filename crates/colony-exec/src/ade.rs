@@ -23,6 +23,12 @@
 //! | `message` | `{agent, message}` | `{seq}`; its next run's prompt ends with the message |
 //! | `work` | | every piece of work on the factory line, newest first, with its history |
 //! | `file` | `{repo, title, brief?}` | `{id, address}`; files a piece of work, on the branch checked out in `repo` |
+//! | `chat` | | the coordinator: `{messages, directions, dashboards, thinking}` |
+//! | `say` | `{text}` | `{id}`; the coordinator answers in `chat` |
+//! | `decide` | `{message, yes}` | `{results}`; does what a message proposes, or not |
+//! | `end_direction` | `{id}` | `{seq}` |
+//! | `keep_dashboard`, `remove_dashboard` | `{message}`, `{name}` | `{seq}` |
+//! | `query` | `{queries, repo?}` | `{repos, results}`; each result is `{columns, rows}` or `{error}` |
 //! | `subscribe` | `{after?}` | `{subscribed: true}`, then `{"id", "event": {...}}` for every event after `after` (default: the newest), as it is appended, until the connection closes |
 //!
 //! A connection that subscribes sends nothing more; open another for requests.
@@ -156,6 +162,11 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
             .as_str()
             .ok_or_else(|| format!("{method} needs a string '{key}'"))
     };
+    let number = |key: &str| {
+        params[key]
+            .as_i64()
+            .ok_or_else(|| format!("{method} needs a number '{key}'"))
+    };
     match method {
         "hello" => Ok(json!({
             "protocol": PROTOCOL,
@@ -223,6 +234,29 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
             filing.brief = params["brief"].as_str().unwrap_or_default().to_string();
             let id = crate::factory::file(log, "ade", filing)?;
             Ok(json!({ "id": id, "address": crate::factory::work_address(id).to_string() }))
+        }
+        "chat" => crate::factory::chat::json(log),
+        "say" => Ok(json!({ "id": crate::factory::chat::say(log, "ade", text("text")?)? })),
+        "decide" => {
+            let yes = params["yes"]
+                .as_bool()
+                .ok_or("decide needs a boolean 'yes'")?;
+            let results = crate::factory::chat::decide(log, "ade", number("message")?, yes)?;
+            Ok(json!({ "results": results }))
+        }
+        "end_direction" => {
+            Ok(json!({ "seq": crate::factory::chat::end_direction(log, "ade", number("id")?)? }))
+        }
+        "keep_dashboard" => Ok(json!({
+            "seq": crate::factory::chat::keep_dashboard(log, "ade", number("message")?)?
+        })),
+        "remove_dashboard" => Ok(json!({
+            "seq": crate::factory::chat::remove_dashboard(log, "ade", text("name")?)?
+        })),
+        "query" => {
+            let queries: Vec<String> = serde_json::from_value(params["queries"].clone())
+                .map_err(|_| "query needs a list of strings 'queries'".to_string())?;
+            crate::factory::chat::query(log, params["repo"].as_str(), &queries)
         }
         "" => Err("missing method".to_string()),
         other => Err(format!("unknown method '{other}'")),
