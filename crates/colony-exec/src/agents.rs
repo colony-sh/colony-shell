@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! agent new <name> --every <dur> --charter <text> [--in <dir>] [--mode notify|active|full]
-//!                  [--timeout <dur>] [--daily-tokens <n>]
+//!                  [--timeout <dur>] [--daily-tokens <n>] [--private]
 //! agent list
 //! agent pause|resume|retire <name>
 //! agent answer <name> <answer>
@@ -289,6 +289,10 @@ pub struct AgentSpec {
     /// The hosts its runs may reach from the container: `example.com` or `*.example.com`.
     #[serde(default)]
     pub grants: Vec<String>,
+    /// What its runs read and wrote stays out of the log: the log gets the answer's hash,
+    /// and the answer goes to a file under `~/.colony/agents/<name>/private/`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
 }
 
 /// Where an agent is in its life.
@@ -886,6 +890,8 @@ fn print_help() {
     println!("                 [--image run|<image> [--allow-host <host>]...]");
     println!("                 --image runs each run in a fresh container that can reach only");
     println!("                 the --allow-host hosts; `run` is the image scripts/build-run-image.sh makes");
+    println!("                 [--private]  keep what it reads and writes out of the log: the");
+    println!("                 log gets a hash, and the answer a file only you can read");
     println!("agent list                     every agent, its state and its next beat");
     println!("agent pause|resume <name>      stop and restart its heartbeat");
     println!("agent retire <name>            stop it for good; the name stays taken");
@@ -1002,9 +1008,14 @@ fn cmd_new(log: &EventLog, args: &[String], actor: &str, cwd: &Path) -> Result<(
         daily_tokens: 200_000,
         image: None,
         grants: Vec::new(),
+        private: false,
     };
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
+        if flag == "--private" {
+            spec.private = true;
+            continue;
+        }
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         let duration = || {
             parse_duration(value)
@@ -1145,6 +1156,7 @@ mod tests {
             daily_tokens: 1000,
             image: None,
             grants: vec![],
+            private: false,
         }
     }
 

@@ -1985,6 +1985,21 @@
         "Started 2026-12-08: asked by the human from the ADE app (option 2 of 3: controls plus a message box; live mid-run messages left for later)",
         "Completed 2026-12-08: colony-exec lib 587, BATS 61+64+67+68+69 24/24, clippy clean"
       ]
+    },
+    {
+      "id": "F098",
+      "name": "Private runs: what an agent reads and answers stays out of the log",
+      "description": "agent new --private. The log is append-only, so a private run's gets the answer's SHA-256 and size; the answer goes to ~/.colony/agents/<name>/private/run-<n>.txt (0600). Tool input and output, findings, the diff, refused host names and failure messages are not logged. For the mirror agent, which reads browsing history.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F091",
+        "F096"
+      ],
+      "notes": [
+        "Started 2026-12-28: asked by the human (mirror agent, design approved). F097 is the software factory's",
+        "Completed 2026-12-28: colony-exec lib 592, BATS 61+64-69+71 39/39 (71_private_runs new, 3 tests), clippy and doc clean"
+      ]
     }
   ]
 }

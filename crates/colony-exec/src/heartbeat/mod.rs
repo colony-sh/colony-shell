@@ -20,6 +20,7 @@
 
 pub mod dashboard;
 pub mod parser;
+mod private;
 pub mod runner;
 pub mod storage;
 pub mod types;
@@ -143,6 +144,11 @@ fn run_beat(
                 .unwrap_or_default();
             (outcome, evidence)
         }
+    };
+    let outcome = if beat.spec.private {
+        private::seal(&private::dir(&beat.name), beat.run, outcome)
+    } else {
+        outcome
     };
     agent_beat::finish(log, actor, beat, kind, &outcome, evidence)?;
     Ok(outcome)
@@ -627,9 +633,9 @@ mod agent_beat {
 
     /// A beat, or a resumed run, in progress.
     pub(super) struct Beat {
-        name: String,
-        run: u64,
-        spec: AgentSpec,
+        pub(super) name: String,
+        pub(super) run: u64,
+        pub(super) spec: AgentSpec,
         /// The notes it keeps, which its prompt ends with.
         pub(super) notes: Vec<String>,
         /// The messages left for this run, which come after the notes.
@@ -908,7 +914,12 @@ mod agent_beat {
         sandbox: &Sandbox,
     ) -> Vec<String> {
         let verdicts = sandbox.verdicts();
-        let diff = sandbox.diff();
+        // A private run's diff could quote what it read.
+        let diff = if beat.spec.private {
+            Ok(String::new())
+        } else {
+            sandbox.diff()
+        };
         sandbox.remove();
         let run_addr = agents::run_address(&beat.name, beat.run);
         let mut evidence = Vec::new();
@@ -926,10 +937,16 @@ mod agent_beat {
             }
         };
         for v in verdicts.iter().filter(|v| !v.allowed) {
+            // Nor may a private run's log name a host: it could be one it read about.
+            let host = if beat.spec.private {
+                "(private)"
+            } else {
+                &v.host
+            };
             if let Some(seq) = append(
                 NETWORK_BLOCKED,
                 &run_addr,
-                json!({ "host": v.host, "port": v.port }),
+                json!({ "host": host, "port": v.port }),
             ) {
                 evidence.push(format!("colony://local/event/{seq}"));
             }
@@ -1260,6 +1277,7 @@ mod tests {
                 daily_tokens: 1000,
                 image: None,
                 grants: vec![],
+                private: false,
             };
             let agent = agent_address("a");
             log.append(

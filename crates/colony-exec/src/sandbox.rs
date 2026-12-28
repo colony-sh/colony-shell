@@ -161,7 +161,9 @@ impl Sandbox {
     ) -> Result<Vec<String>, String> {
         let base = self.staging();
         let mut skipped = Vec::new();
-        copy_without_secrets(workdir, &base, Path::new(""), &mut skipped)
+        base.parent()
+            .map_or(Ok(()), private_dir)
+            .and_then(|()| copy_without_secrets(workdir, &base, Path::new(""), &mut skipped))
             .map_err(|e| format!("staging {}: {e}", workdir.display()))?;
         // No DNS server on the internal network: once the proxy joins it, that server is
         // listed first in the proxy's resolv.conf and refuses outside names (aardvark-dns
@@ -381,9 +383,29 @@ fn copy_without_secrets(
             copy_without_secrets(&src, &dst, &here, skipped)?;
         } else if kind.is_file() {
             std::fs::copy(&src, &dst)?;
+            open_to_container(&dst)?;
         }
     }
     Ok(())
+}
+
+/// Let the container's user, who is not you, read (and run) a staged file you can. The
+/// staging directory's parent is closed to other users of this machine.
+fn open_to_container(file: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(file)?.permissions().mode();
+    let yours = mode & 0o500;
+    std::fs::set_permissions(
+        file,
+        std::fs::Permissions::from_mode(mode | yours >> 3 | yours >> 6),
+    )
+}
+
+/// Create the directory runs are staged in, closed to other users of this machine.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
 fn parse_verdicts(text: &str) -> Vec<Verdict> {
@@ -423,6 +445,27 @@ pub fn check_grant(grant: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_files_are_open_to_the_container_and_closed_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let (from, runs) = (tmp.path().join("work"), tmp.path().join("runs"));
+        std::fs::create_dir(&from).unwrap();
+        for (name, bits) in [("notes.md", 0o600), ("run.sh", 0o700)] {
+            std::fs::write(from.join(name), "x").unwrap();
+            let bits = std::fs::Permissions::from_mode(bits);
+            std::fs::set_permissions(from.join(name), bits).unwrap();
+        }
+        private_dir(&runs).unwrap();
+        let to = runs.join("c");
+        copy_without_secrets(&from, &to, Path::new(""), &mut Vec::new()).unwrap();
+        assert_eq!(mode(&runs), 0o700);
+        assert_eq!(mode(&to.join("notes.md")), 0o644);
+        assert_eq!(mode(&to.join("run.sh")), 0o755);
+        assert_eq!(mode(&from.join("notes.md")), 0o600);
+    }
 
     #[test]
     fn a_runs_objects_are_named_after_it() {

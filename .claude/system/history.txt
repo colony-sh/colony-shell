@@ -2364,3 +2364,8 @@
 [2026-12-08 21:40] FIX: CI Lint and Documentation failed on every main run since the first slice: the target-cache artifact drops the execute bit, so cargo could not run the build scripts it re-ran (Permission denied). Those jobs now chmod +x the build scripts after the download.
 [2026-12-08 23:00] FIX: with the execute bits back, CI Lint and Documentation reached two real errors: an unreachable unreachable!() after execve in command_sub.rs (Linux, --all-features) and a pipe inside F096's ADE doc table. Both fixed.
 [2026-12-08 21:35] FIX: F096 a beat fired in the same millisecond as a run-now request left the request standing, so the agent was due again at once (main CI, Test macos-latest). A beat firing or a resumed run now spends the request by log order, not by time. colony-exec lib 588 (+1: same-ms events fail on the old fold, pass now), clippy clean.
+[2026-12-28 11:40] START: F098 private runs, for the mirror agent (design approved by the human)
+[2026-12-28 11:45] DECISION: a private run is sealed once, where run_beat gets its outcome, so the log, the report and the heartbeat store all get the sealed version. It proposes no asks or notes, so it never parks
+[2026-12-28 11:48] FIX: a workdir holding a file only its owner can read failed every container run ("cp: Permission denied"): the container's user is not you. Staged copies are now readable by it, and ~/.colony/runs is closed to other accounts of the machine (0700)
+[2026-12-28 11:50] FIX: a refused host's name reached the log from a private run; it is now "(private)"
+[2026-12-28 12:00] COMPLETE: F098; colony-exec lib 592, BATS 61+64-69+71 39/39 (71_private_runs new), clippy clean. Not deployed to the soak binaries
