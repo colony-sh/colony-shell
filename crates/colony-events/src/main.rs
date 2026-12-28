@@ -520,6 +520,7 @@ impl Heartbeats {
                         | agents::AGENT_CREATED
                         | agents::AGENT_STATE_CHANGED
                         | agents::ASK_ANSWERED
+                        | agents::ASK_DISMISSED
                 );
             }
         }
@@ -568,7 +569,7 @@ impl Heartbeats {
 
 impl Heartbeats {
     /// Run a scheduler for each sleeping or running agent and stop the rest; go on with
-    /// each parked run whose asks are all answered.
+    /// each parked run with no ask open.
     // An agent running here is this daemon's own run: `heartbeat::recover` answered any left
     // by an earlier daemon before the first reconcile.
     fn reconcile_agents(&mut self) {
@@ -577,7 +578,7 @@ impl Heartbeats {
                 continue;
             }
             let name = agent.name.clone();
-            info!("Agent {name}: answered, resuming its run");
+            info!("Agent {name}: no ask open, going on from its run");
             let task = tokio::task::spawn_blocking({
                 let name = name.clone();
                 move || {

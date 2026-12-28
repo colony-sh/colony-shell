@@ -42,7 +42,10 @@ use axum::{Extension, Json, Router};
 use colony_tuple::{Address, EventLog, Scope};
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{answer_ask, Report, ReportStatus, ASK_ANSWERED, REPORTS_VIEW, REPORT_POSTED};
+use crate::agents::{
+    answer_ask, dismiss, Report, ReportStatus, ASK_ANSWERED, ASK_DISMISSED, REPORTS_VIEW,
+    REPORT_DISMISSED, REPORT_POSTED,
+};
 
 /// Where the viewport listens unless `COLONY_VIEW_ADDR` says otherwise.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:7337";
@@ -100,6 +103,7 @@ fn router(log_path: Arc<std::path::PathBuf>, hosts: Arc<Vec<String>>) -> Router 
         .route("/api/feed", get(feed))
         .route("/open", get(open))
         .route("/api/answer", post(answer))
+        .route("/api/dismiss", post(put_aside))
         .with_state(log_path)
         .layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
@@ -151,6 +155,8 @@ pub struct AskItem {
     pub by: Option<String>,
     /// When, Unix ms.
     pub answered_at: Option<i64>,
+    /// Put aside without an answer.
+    pub dismissed: bool,
 }
 
 /// What the page shows: what needs you, then everything.
@@ -180,6 +186,16 @@ pub fn read_feed(log: &EventLog) -> Result<Feed, String> {
             .entry(subject)
             .or_insert_with(|| (text.to_string(), ev.actor.clone(), ev.at_ms));
     }
+    // The last dismissal about each subject: an ask, or a run or piece of work.
+    let mut dismissed: HashMap<String, i64> = HashMap::new();
+    for (kind, most) in [(ASK_DISMISSED, FEED_MAX * 3), (REPORT_DISMISSED, FEED_MAX)] {
+        for ev in log.of_kind(kind, most).map_err(|e| e.to_string())? {
+            if let Some(subject) = ev.subject {
+                dismissed.entry(subject).or_insert(ev.seq);
+            }
+        }
+    }
+    let mut seen = Vec::new();
     let feed: Vec<Item> = events
         .iter()
         .filter_map(|ev| {
@@ -193,6 +209,12 @@ pub fn read_feed(log: &EventLog) -> Result<Feed, String> {
                 Scope::Work(id) => ("factory".to_string(), *id),
                 _ => return None,
             };
+            // A report posted after the dismissal has not been seen.
+            seen.push(
+                dismissed
+                    .get(&addr.to_string())
+                    .is_some_and(|seq| *seq > ev.seq),
+            );
             Some(Item {
                 address: addr.to_string(),
                 agent,
@@ -213,6 +235,7 @@ pub fn read_feed(log: &EventLog) -> Result<Feed, String> {
                             answer: answered.map(|(t, _, _)| t.clone()),
                             by: answered.map(|(_, b, _)| b.clone()),
                             answered_at: answered.map(|(_, _, at)| *at),
+                            dismissed: answered.is_none() && dismissed.contains_key(&a.address),
                             address: a.address,
                             question: a.question,
                             options: a.options,
@@ -225,8 +248,12 @@ pub fn read_feed(log: &EventLog) -> Result<Feed, String> {
         .collect();
     let needs_you = feed
         .iter()
-        .filter(|i| i.status == ReportStatus::Blocked || i.asks.iter().any(|a| a.answer.is_none()))
-        .map(|i| Item {
+        .zip(seen)
+        .filter(|(i, seen)| {
+            (i.status == ReportStatus::Blocked && !seen)
+                || i.asks.iter().any(|a| a.answer.is_none() && !a.dismissed)
+        })
+        .map(|(i, _)| Item {
             address: i.address.clone(),
             agent: i.agent.clone(),
             run: i.run,
@@ -311,30 +338,73 @@ struct AnswerBody {
     answer: String,
 }
 
-/// `POST /api/answer`. The `Host` check has already passed; the `Origin` must match it.
-async fn answer(
-    State(path): State<Arc<std::path::PathBuf>>,
+/// Who sent a request, or a refusal. The `Host` check has already passed; the `Origin` must
+/// match it.
+// The refusal is a whole response, made at most once a request.
+#[allow(clippy::result_large_err)]
+fn sender(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: HeaderMap,
-    Json(body): Json<AnswerBody>,
-) -> Response {
+    headers: &HeaderMap,
+) -> Result<String, Response> {
     let text = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok());
     let same_origin = matches!(
         (text(header::ORIGIN), text(header::HOST)),
         (Some(origin), Some(host)) if origin.eq_ignore_ascii_case(&format!("http://{host}"))
     );
     if !same_origin {
-        return error(StatusCode::FORBIDDEN, "cross-origin answers are refused");
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "cross-origin answers are refused",
+        ));
     }
-    let actor = peer.map_or_else(
+    Ok(peer.map_or_else(
         || "viewport".to_string(),
         |Extension(ConnectInfo(addr))| format!("viewport@{}", addr.ip()),
-    );
+    ))
+}
+
+fn appended(outcome: Result<i64, String>, actor: &str) -> Response {
+    match outcome {
+        Ok(seq) => secure(Json(serde_json::json!({ "seq": seq, "by": actor })).into_response()),
+        Err(e) => error(StatusCode::CONFLICT, &e),
+    }
+}
+
+/// `POST /api/answer`.
+async fn answer(
+    State(path): State<Arc<std::path::PathBuf>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<AnswerBody>,
+) -> Response {
+    let actor = match sender(peer, &headers) {
+        Ok(actor) => actor,
+        Err(refusal) => return refusal,
+    };
     with_log(path, move |log| {
-        match answer_ask(log, &actor, &body.ask, &body.answer) {
-            Ok(seq) => secure(Json(serde_json::json!({ "seq": seq, "by": actor })).into_response()),
-            Err(e) => error(StatusCode::CONFLICT, &e),
-        }
+        appended(answer_ask(log, &actor, &body.ask, &body.answer), &actor)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct DismissBody {
+    address: String,
+}
+
+/// `POST /api/dismiss`.
+async fn put_aside(
+    State(path): State<Arc<std::path::PathBuf>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<DismissBody>,
+) -> Response {
+    let actor = match sender(peer, &headers) {
+        Ok(actor) => actor,
+        Err(refusal) => return refusal,
+    };
+    with_log(path, move |log| {
+        appended(dismiss(log, &actor, &body.address), &actor)
     })
     .await
 }
@@ -478,6 +548,27 @@ mod tests {
     }
 
     #[test]
+    fn a_dismissed_report_needs_you_no_more_until_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = EventLog::open(&dir.path().join("m.db")).unwrap();
+        let run = run_address("a", 1);
+        let post = |headline: &str| {
+            let data = report(ReportStatus::Blocked, headline);
+            log.append("d", REPORT_POSTED, Some(&run), None, data)
+                .unwrap();
+        };
+        let waiting = || read_feed(&log).unwrap().needs_you.len();
+        assert!(dismiss(&log, "ade", &run.to_string()).is_err(), "no report");
+        post("it did not start");
+        assert_eq!(waiting(), 1);
+        dismiss(&log, "ade", &run.to_string()).unwrap();
+        assert_eq!((waiting(), read_feed(&log).unwrap().feed.len()), (0, 1));
+        assert!(dismiss(&log, "ade", &run.to_string()).is_err(), "once");
+        post("it did not go on");
+        assert_eq!(waiting(), 1, "a later report is news");
+    }
+
+    #[test]
     fn the_page_never_puts_report_text_into_html() {
         assert!(!SCRIPT.contains("innerHTML"));
         assert!(!SCRIPT.contains("insertAdjacentHTML"));
@@ -558,34 +649,33 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bound: SocketAddr = "127.0.0.1:7337".parse().unwrap();
         let app = router(Arc::new(dir.path().join("m.db")), allowed_hosts(bound));
-        let post = |origin: Option<&str>| {
+        let post = |path: &str, origin: Option<&str>| {
             let mut req = axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/answer")
+                .uri(path)
                 .header(header::HOST, "127.0.0.1:7337")
                 .header(header::CONTENT_TYPE, "application/json");
             if let Some(o) = origin {
                 req = req.header(header::ORIGIN, o);
             }
             req.body(axum::body::Body::from(
-                r#"{"ask":"colony://local/agent/a/run/1/ask/1","answer":"yes"}"#,
+                r#"{"ask":"colony://local/agent/a/run/1/ask/1","answer":"yes","address":"colony://local/agent/a/run/1"}"#,
             ))
             .unwrap()
         };
-        for origin in [None, Some("http://evil.example"), Some("null")] {
-            let resp = app.clone().oneshot(post(origin)).await.unwrap();
-            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{origin:?}");
+        for path in ["/api/answer", "/api/dismiss"] {
+            for origin in [None, Some("http://evil.example"), Some("null")] {
+                let resp = app.clone().oneshot(post(path, origin)).await.unwrap();
+                assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path} {origin:?}");
+            }
+            let same = post(path, Some("http://127.0.0.1:7337"));
+            let resp = app.clone().oneshot(same).await.unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::CONFLICT,
+                "same origin reaches the check of {path}"
+            );
         }
-        let resp = app
-            .clone()
-            .oneshot(post(Some("http://127.0.0.1:7337")))
-            .await
-            .unwrap();
-        assert_eq!(
-            resp.status(),
-            StatusCode::CONFLICT,
-            "same origin reaches the ask check"
-        );
     }
 
     #[test]

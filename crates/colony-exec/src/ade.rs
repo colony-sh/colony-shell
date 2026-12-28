@@ -18,6 +18,7 @@
 //! | `feed` | | what the viewport shows: `{needs_you, feed}` |
 //! | `open` | `{address}` | `{text}` for an output or diff, else `{json}` |
 //! | `answer` | `{ask, answer}` | `{seq}`; the log names the answer's actor `ade`. A proposed note's address takes `keep` or `drop` |
+//! | `dismiss` | `{address}` | `{seq}`; puts an ask or a proposed note aside unanswered, or the reports about a run or a piece of work |
 //! | `pause`, `resume`, `retire` | `{agent}` | `{seq}`, as the shell's `agent pause`, `agent resume` and `agent retire` |
 //! | `run` | `{agent}` | `{seq}`; a sleeping agent's next beat fires now |
 //! | `message` | `{agent, message}` | `{seq}`; its next run's prompt ends with the message |
@@ -41,7 +42,9 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::agents::{answer_ask, leave_message, request_beat, set_state, AgentState, Agents};
+use crate::agents::{
+    answer_ask, dismiss, leave_message, request_beat, set_state, AgentState, Agents,
+};
 use crate::viewport::{event_json, read_feed, resolve, Resolved};
 
 /// The version of the protocol above.
@@ -216,6 +219,7 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
             let seq = answer_ask(log, "ade", text("ask")?, text("answer")?)?;
             Ok(json!({ "seq": seq }))
         }
+        "dismiss" => Ok(json!({ "seq": dismiss(log, "ade", text("address")?)? })),
         "pause" | "resume" | "retire" => {
             let to = match method {
                 "pause" => AgentState::Paused,

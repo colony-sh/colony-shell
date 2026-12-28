@@ -138,6 +138,42 @@ park() {
     [[ "$output" == *"no open ask"* ]]
 }
 
+@test "a dismissed ask ends the run without a model call, and the next run is told" {
+    park
+    url="$(view)"
+    run curl -s -o /dev/null -w '%{http_code}' -H "Origin: ${url%/}" -H 'Content-Type: application/json' \
+        -d "{\"address\":\"$ASK\"}" "${url}api/dismiss"
+    [ "$output" = "200" ]
+    printf 'PASS: done' > "$work/ollama/reply"
+    wait_for RunResumed 1
+    run q "SELECT json_extract(data, '$.outcome') || '|' || json_extract(data, '$.tokens') FROM events WHERE kind = 'RunResumed' ORDER BY seq LIMIT 1"
+    [ "$output" = "dismissed|0" ]
+    [ "$(count AskAnswered)" -eq 0 ]
+    run curl -fsS "${url}api/feed"
+    [[ "$output" == '{"needs_you":[],'* ]]
+    [[ "$output" == *'"answer":null,"by":null,"answered_at":null,"dismissed":true'* ]]
+
+    # The second request is the next beat's, not a resume.
+    wait_for HeartbeatFired 2
+    for _ in $(seq 50); do [ "$(wc -l < "$work/ollama/requests.jsonl")" -ge 2 ] && break; sleep 0.1; done
+    second="$(sed -n 2p "$work/ollama/requests.jsonl")"
+    [[ "$second" == *"Questions your human dismissed"*"Send the reply to thread 4?"* ]]
+    [[ "$second" != *"You asked, and were answered"* ]]
+}
+
+@test "agent dismiss dismisses from the shell, and a retired agent's ask can go too" {
+    park
+    "$COLONY" -c 'agent retire lead-miner'
+    run "$COLONY" -c 'agent answer lead-miner yes'
+    [ "$status" -eq 1 ]
+    run "$COLONY" -c 'agent dismiss lead-miner'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$ASK: dismissed" ]
+    run "$COLONY" -c "agent dismiss $ASK"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"already answered or dismissed"* ]]
+}
+
 @test "a parked ask survives a daemon restart, and an answer given while it was down resumes the run" {
     park
     stop_daemon
