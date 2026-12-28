@@ -303,6 +303,7 @@ fn create(log: &EventLog, station: &Station) -> Result<(), String> {
         // Each job names its own.
         image: Some(DEFAULT_IMAGE.to_string()),
         grants: Vec::new(),
+        private: false,
         on_work: true,
     };
     append(
