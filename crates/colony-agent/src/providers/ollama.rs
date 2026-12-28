@@ -20,7 +20,7 @@
 //! `tool_calls` becomes a `ToolCallStart` and a `ToolCallComplete` per call.
 
 use crate::provider::{
-    CompletionRequest, CompletionStream, ModelProvider, ProviderHealth,
+    CompletionRequest, CompletionStream, ContentBlock, ModelProvider, ProviderHealth,
     StreamEvent as ProviderStreamEvent,
 };
 use crate::{AgentError, Result};
@@ -101,25 +101,48 @@ impl OllamaProvider {
                 role: "system".to_string(),
                 content: system.clone(),
                 tool_calls: Vec::new(),
+                tool_name: None,
             });
         }
 
+        // A result names the tool that gave it, so remember which call was whose.
+        let mut names = std::collections::HashMap::new();
         for msg in &request.messages {
-            messages.push(OllamaMessage {
-                role: format!("{:?}", msg.role).to_lowercase(),
-                content: match &msg.content {
-                    crate::provider::MessageContent::Text(t) => t.clone(),
-                    crate::provider::MessageContent::Blocks(blocks) => blocks
-                        .iter()
-                        .filter_map(|b| match b {
-                            crate::provider::ContentBlock::Text { text } => Some(text.clone()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                },
-                tool_calls: Vec::new(),
-            });
+            let mut tool_calls = Vec::new();
+            let mut results = Vec::new();
+            for block in msg.content.blocks() {
+                match block {
+                    ContentBlock::ToolUse { id, name, input } => {
+                        names.insert(id.as_str(), name.as_str());
+                        tool_calls.push(OllamaToolCall {
+                            function: OllamaFunctionCall {
+                                name: name.clone(),
+                                arguments: input.clone(),
+                            },
+                        });
+                    }
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                    } => results.push(OllamaMessage {
+                        role: "tool".to_string(),
+                        content: content.clone(),
+                        tool_calls: Vec::new(),
+                        tool_name: names.get(tool_use_id.as_str()).map(ToString::to_string),
+                    }),
+                    _ => {}
+                }
+            }
+            let content = msg.content.text();
+            if results.is_empty() || !content.is_empty() {
+                results.push(OllamaMessage {
+                    role: format!("{:?}", msg.role).to_lowercase(),
+                    content,
+                    tool_calls,
+                    tool_name: None,
+                });
+            }
+            messages.append(&mut results);
         }
 
         messages
@@ -385,16 +408,18 @@ struct OllamaMessage {
     role: String,
     #[serde(default)]
     content: String,
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tool_calls: Vec<OllamaToolCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool_name: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct OllamaToolCall {
     function: OllamaFunctionCall,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct OllamaFunctionCall {
     name: String,
     #[serde(default)]
@@ -631,6 +656,19 @@ mod tests {
         assert_eq!(messages[0].content, "Be helpful.");
         assert_eq!(messages[1].role, "user");
         assert_eq!(messages[1].content, "Hi");
+    }
+
+    #[test]
+    fn a_tool_call_and_its_result_go_back_as_such() {
+        let messages = OllamaProvider::build_messages(&crate::provider::tool_turn());
+        assert_eq!(
+            serde_json::to_value(&messages).unwrap(),
+            serde_json::json!([
+                {"role": "assistant", "content": "Looking.", "tool_calls": [
+                    {"function": {"name": "shell", "arguments": {"command": "ls"}}}]},
+                {"role": "tool", "content": "a.txt", "tool_name": "shell"}
+            ])
+        );
     }
 
     #[test]

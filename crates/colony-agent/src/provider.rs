@@ -74,6 +74,46 @@ pub enum ContentBlock {
         tool_use_id: String,
         content: String,
     },
+    /// The model's reasoning. `signature` lets the provider that wrote it read it back.
+    Thinking {
+        thinking: String,
+        signature: Option<String>,
+    },
+    RedactedThinking {
+        data: String,
+    },
+}
+
+impl MessageContent {
+    /// The text of this content, without tool calls, their results or reasoning.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Text(t) => t.clone(),
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
+    /// The blocks of this content; none for plain text.
+    pub fn blocks(&self) -> &[ContentBlock] {
+        match self {
+            Self::Text(_) => &[],
+            Self::Blocks(blocks) => blocks,
+        }
+    }
+
+    /// Whether this answers tool calls, so it has to stay right after the message that made them.
+    pub fn has_tool_results(&self) -> bool {
+        self.blocks()
+            .iter()
+            .any(|b| matches!(b, ContentBlock::ToolResult { .. }))
+    }
 }
 
 /// Tool definition in provider-agnostic format
@@ -99,6 +139,9 @@ pub enum StreamEvent {
         name: String,
         input: serde_json::Value,
     },
+
+    /// A finished block of reasoning, to send back with the tool results
+    Thinking(ContentBlock),
 
     /// Stream completed
     Done,
@@ -210,4 +253,33 @@ impl Default for CompletionRequest {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// A request with a tool call and its result, for the providers' tests.
+#[cfg(test)]
+pub(crate) fn tool_turn() -> CompletionRequest {
+    let mut request = CompletionRequest::new();
+    request.messages = vec![
+        Message {
+            role: MessageRole::Assistant,
+            content: MessageContent::Blocks(vec![
+                ContentBlock::Text {
+                    text: "Looking.".into(),
+                },
+                ContentBlock::ToolUse {
+                    id: "t1".into(),
+                    name: "shell".into(),
+                    input: serde_json::json!({"command": "ls"}),
+                },
+            ]),
+        },
+        Message {
+            role: MessageRole::User,
+            content: MessageContent::Blocks(vec![ContentBlock::ToolResult {
+                tool_use_id: "t1".into(),
+                content: "a.txt".into(),
+            }]),
+        },
+    ];
+    request
 }

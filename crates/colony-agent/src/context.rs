@@ -68,6 +68,11 @@ impl ContextManager {
                     crate::provider::ContentBlock::Text { text } => text.len(),
                     crate::provider::ContentBlock::ToolUse { input, .. } => input.to_string().len(),
                     crate::provider::ContentBlock::ToolResult { content, .. } => content.len(),
+                    crate::provider::ContentBlock::Thinking {
+                        thinking,
+                        signature,
+                    } => thinking.len() + signature.as_ref().map_or(0, String::len),
+                    crate::provider::ContentBlock::RedactedThinking { data } => data.len(),
                 })
                 .sum(),
         };
@@ -94,9 +99,13 @@ impl ContextManager {
     /// Prune messages to fit within context window
     ///
     /// Strategy:
-    /// 1. Always keep system messages (index 0 if system)
-    /// 2. Always keep the most recent N messages
+    /// 1. Always keep system messages (index 0 if system) and the first message, which says
+    ///    what to do
+    /// 2. Always keep the most recent N messages, and the calls their tool results answer
     /// 3. Summarize pruned messages into a single condensed context message
+    ///
+    /// The kept messages lose their reasoning: a provider refuses it once what came before
+    /// it has changed.
     pub fn prune(&mut self, messages: &[Message]) -> Vec<Message> {
         if !self.should_prune(messages) {
             self.update_estimate(messages);
@@ -117,8 +126,16 @@ impl ContextManager {
             .filter(|m| !matches!(m.role, MessageRole::System))
             .collect();
 
-        let keep_count = self.config.keep_recent_messages.min(non_system.len());
-        let prune_count = non_system.len().saturating_sub(keep_count);
+        let mut recent_start = non_system
+            .len()
+            .saturating_sub(self.config.keep_recent_messages);
+        while recent_start > 0
+            && non_system
+                .get(recent_start)
+                .is_some_and(|m| m.content.has_tool_results())
+        {
+            recent_start -= 1;
+        }
 
         // Add system messages first
         for msg in &system_messages {
@@ -126,20 +143,35 @@ impl ContextManager {
         }
 
         // If there are messages to prune, create a summary
-        if prune_count > 0 {
-            let pruned_messages = &non_system[..prune_count];
-            let summary = self.summarize_messages(pruned_messages);
-
+        if recent_start > 0 {
+            result.push(non_system[0].clone());
+        }
+        if recent_start > 1 {
+            // From the user: providers leave out system messages in the conversation.
             result.push(Message {
-                role: MessageRole::System,
-                content: MessageContent::Text(summary),
+                role: MessageRole::User,
+                content: MessageContent::Text(
+                    self.summarize_messages(&non_system[1..recent_start]),
+                ),
             });
         }
 
         // Add recent messages
-        let recent_start = non_system.len().saturating_sub(keep_count);
         for msg in &non_system[recent_start..] {
-            result.push((*msg).clone());
+            let mut msg = (*msg).clone();
+            if let MessageContent::Blocks(blocks) = &mut msg.content {
+                blocks.retain(|b| {
+                    !matches!(
+                        b,
+                        crate::provider::ContentBlock::Thinking { .. }
+                            | crate::provider::ContentBlock::RedactedThinking { .. }
+                    )
+                });
+                if blocks.is_empty() {
+                    continue;
+                }
+            }
+            result.push(msg);
         }
 
         self.update_estimate(&result);
@@ -157,15 +189,14 @@ impl ContextManager {
                 MessageRole::System => continue,
             };
 
-            let content = match &msg.content {
-                MessageContent::Text(t) => {
-                    if t.len() > 100 {
-                        format!("{}...", &t[..100])
-                    } else {
-                        t.clone()
-                    }
-                }
-                MessageContent::Blocks(_) => "[tool interaction]".to_string(),
+            let text = msg.content.text();
+            let short: String = text.chars().take(100).collect();
+            let content = if text.is_empty() {
+                "[tool interaction]".to_string()
+            } else if short.len() < text.len() {
+                format!("{short}...")
+            } else {
+                short
             };
 
             summary_parts.push(format!("{}: {}", role_str, content));
@@ -291,6 +322,56 @@ mod tests {
             .collect();
         assert!(last_two.contains(&"recent1"));
         assert!(last_two.contains(&"recent2"));
+    }
+
+    #[test]
+    fn pruning_keeps_the_job_and_never_parts_a_result_from_its_call() {
+        use crate::provider::ContentBlock;
+        let mut manager = ContextManager::new(ContextConfig {
+            max_context_tokens: 20,
+            keep_recent_messages: 1,
+            prune_threshold: 0.5,
+        });
+        let blocks = |role, blocks| Message {
+            role,
+            content: MessageContent::Blocks(blocks),
+        };
+        let long = "é".repeat(100);
+        let pruned = manager.prune(&[
+            make_message(MessageRole::User, "the job"),
+            make_message(MessageRole::Assistant, &long),
+            make_message(MessageRole::User, &long),
+            blocks(
+                MessageRole::Assistant,
+                vec![
+                    ContentBlock::Thinking {
+                        thinking: String::new(),
+                        signature: Some("s".into()),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "t1".into(),
+                        name: "shell".into(),
+                        input: serde_json::json!({}),
+                    },
+                ],
+            ),
+            blocks(
+                MessageRole::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "t1".into(),
+                    content: "ok".into(),
+                }],
+            ),
+        ]);
+
+        assert_eq!(pruned.len(), 4);
+        assert_eq!(pruned[0].content.text(), "the job");
+        assert!(pruned[1].content.text().starts_with("[Context summary"));
+        assert!(matches!(
+            pruned[2].content.blocks(),
+            [ContentBlock::ToolUse { .. }]
+        ));
+        assert!(pruned[3].content.has_tool_results());
     }
 
     #[test]
