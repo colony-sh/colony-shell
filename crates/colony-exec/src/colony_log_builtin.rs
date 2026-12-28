@@ -71,7 +71,7 @@ pub fn colony_open(args: &[String]) -> Result<BuiltinResult> {
 
     let shown = match &addr.scope {
         Scope::Event(seq) => log.get(*seq).map(|ev| ev.map(|ev| show_event(&ev))),
-        Scope::Output { .. } | Scope::Diff { .. } => log
+        Scope::Output { .. } | Scope::Diff { .. } | Scope::WorkPlan(_) | Scope::WorkDiff(_) => log
             .latest(&addr)
             .map(|ev| ev.and_then(|ev| show_content(&ev))),
         Scope::View(name) => log
@@ -82,7 +82,11 @@ pub fn colony_open(args: &[String]) -> Result<BuiltinResult> {
                 events.iter().for_each(|ev| println!("{}", line(ev)));
                 (!events.is_empty()).then_some(())
             }),
-        Scope::Agent(_) | Scope::Run { .. } | Scope::Ask { .. } => log.about(&addr).map(|events| {
+        Scope::Agent(_)
+        | Scope::Run { .. }
+        | Scope::Ask { .. }
+        | Scope::Work(_)
+        | Scope::WorkAsk { .. } => log.about(&addr).map(|events| {
             events.iter().for_each(|ev| println!("{}", line(ev)));
             (!events.is_empty()).then_some(())
         }),

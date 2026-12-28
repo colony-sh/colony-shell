@@ -293,6 +293,10 @@ pub struct AgentSpec {
     /// and the answer goes to a file under `~/.colony/agents/<name>/private/`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    /// It has no heartbeat: it runs when the factory line has work for it
+    /// ([`crate::factory`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_work: bool,
 }
 
 /// Where an agent is in its life.
@@ -372,9 +376,9 @@ impl AgentRecord {
     }
 
     /// When its next beat fires, Unix ms: one interval after the last beat, or after its
-    /// creation. `None` when it is paused, parked or retired.
+    /// creation. `None` when it is paused, parked or retired, or has no heartbeat.
     pub fn next_beat_ms(&self) -> Option<i64> {
-        if !matches!(self.state, AgentState::Sleeping | AgentState::Running) {
+        if self.spec.on_work || !matches!(self.state, AgentState::Sleeping | AgentState::Running) {
             return None;
         }
         let every = i64::try_from(self.spec.every_secs.saturating_mul(1000)).unwrap_or(i64::MAX);
@@ -566,8 +570,12 @@ pub fn answer_ask(log: &EventLog, actor: &str, ask: &str, answer: &str) -> Resul
     let addr: Address = ask
         .parse()
         .map_err(|e: colony_tuple::AddressError| e.to_string())?;
-    let Scope::Ask { agent: name, .. } = &addr.scope else {
-        return Err(format!("{addr} is not an ask"));
+    let name = match &addr.scope {
+        Scope::Ask { agent, .. } => agent,
+        Scope::WorkAsk { work, .. } => {
+            return crate::factory::answer(log, actor, *work, &addr, answer)
+        }
+        _ => return Err(format!("{addr} is not an ask")),
     };
     let agents = Agents::from_log(log)?;
     let agent = agents
@@ -594,23 +602,7 @@ pub fn answer_ask(log: &EventLog, actor: &str, ask: &str, answer: &str) -> Resul
     if agent.answers.contains_key(&addr) {
         return Err(format!("{addr} is already answered"));
     }
-    let answer = answer.trim();
-    if answer.is_empty() {
-        return Err("the answer is empty".to_string());
-    }
-    if answer.chars().count() > ANSWER_MAX {
-        return Err(format!("the answer is longer than {ANSWER_MAX} characters"));
-    }
-    let answer = if asked.options.is_empty() {
-        answer.to_string()
-    } else {
-        asked
-            .options
-            .iter()
-            .find(|o| o.eq_ignore_ascii_case(answer))
-            .cloned()
-            .ok_or_else(|| format!("answer one of: {}", asked.options.join(", ")))?
-    };
+    let answer = check_answer(&asked.options, answer)?;
     // ponytail: two answers racing both land; the fold keeps the first.
     let address: Address = addr
         .parse()
@@ -623,6 +615,25 @@ pub fn answer_ask(log: &EventLog, actor: &str, ask: &str, answer: &str) -> Resul
         serde_json::json!({ "answer": answer }),
     )
     .map_err(|e| e.to_string())
+}
+
+/// `answer` as it is recorded: one of `options`, or any text when there are none.
+pub(crate) fn check_answer(options: &[String], answer: &str) -> Result<String, String> {
+    let answer = answer.trim();
+    if answer.is_empty() {
+        return Err("the answer is empty".to_string());
+    }
+    if answer.chars().count() > ANSWER_MAX {
+        return Err(format!("the answer is longer than {ANSWER_MAX} characters"));
+    }
+    if options.is_empty() {
+        return Ok(answer.to_string());
+    }
+    options
+        .iter()
+        .find(|o| o.eq_ignore_ascii_case(answer))
+        .cloned()
+        .ok_or_else(|| format!("answer one of: {}", options.join(", ")))
 }
 
 /// Keep or drop a proposed note. It needs no parked run: a proposal waits on its own.
@@ -707,6 +718,11 @@ pub fn set_state(log: &EventLog, actor: &str, name: &str, to: AgentState) -> Res
             AgentState::Sleeping | AgentState::Running | AgentState::Parked
         ),
         AgentState::Sleeping => from == AgentState::Paused,
+        AgentState::Retired if agent.spec.on_work => {
+            return Err(format!(
+                "{name} is a station of the factory line; pause it instead"
+            ))
+        }
         AgentState::Retired => from != AgentState::Retired,
         _ => false,
     };
@@ -729,6 +745,11 @@ pub fn request_beat(log: &EventLog, actor: &str, name: &str) -> Result<i64, Stri
     let agent = agents
         .get(name)
         .ok_or_else(|| format!("no agent named {name}"))?;
+    if agent.spec.on_work {
+        return Err(format!(
+            "{name} has no heartbeat: it runs when the factory line has work for it"
+        ));
+    }
     if agent.state != AgentState::Sleeping {
         return Err(format!("{name} is {}", agent.state));
     }
@@ -1009,6 +1030,7 @@ fn cmd_new(log: &EventLog, args: &[String], actor: &str, cwd: &Path) -> Result<(
         image: None,
         grants: Vec::new(),
         private: false,
+        on_work: false,
     };
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
@@ -1105,7 +1127,11 @@ fn cmd_list(log: &EventLog) -> Result<(), String> {
             "{:<20} {:<9} {:>7} {:<17} {:>5}",
             a.name,
             a.state,
-            short_duration(a.spec.every_secs),
+            if a.spec.on_work {
+                "work".to_string()
+            } else {
+                short_duration(a.spec.every_secs)
+            },
             a.next_beat_ms().map_or_else(|| "-".to_string(), local_time),
             a.runs
         );
@@ -1157,6 +1183,7 @@ mod tests {
             image: None,
             grants: vec![],
             private: false,
+            on_work: false,
         }
     }
 

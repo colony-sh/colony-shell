@@ -21,6 +21,7 @@ mod command_sub;
 pub mod draw_builtin;
 mod error;
 pub mod events;
+pub mod factory;
 pub mod file_tree;
 pub mod flux;
 pub mod goals;

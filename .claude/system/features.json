@@ -1987,6 +1987,23 @@
       ]
     },
     {
+      "id": "F097",
+      "name": "The factory line: work goes plan, build, verify, merge, and a scout stages it",
+      "description": "factory new files work against a repository. The daemon moves it through a planner, a builder and a verifier, each an agent in its own container, with a person answering at the plan gate and the merge gate. The builder is never told the verifier's scenarios. factory watch has a scout look through GitHub issues, failing CI and TODOs and stage finds, which wait for factory start. ADE methods work and file.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F094",
+        "F095",
+        "F096"
+      ],
+      "notes": [
+        "Started 2026-12-28: asked by the human; design in colony-sh/colony docs/superpowers/specs/2026-12-28-software-factory-design.md",
+        "Scout added 2026-12-28 at the human's word: issues, failing CI and TODOs",
+        "Not deployed to the soak binaries; not yet run on a real model"
+      ]
+    },
+    {
       "id": "F098",
       "name": "Private runs: what an agent reads and answers stays out of the log",
       "description": "agent new --private. The log is append-only, so a private run's gets the answer's SHA-256 and size; the answer goes to ~/.colony/agents/<name>/private/run-<n>.txt (0600). Tool input and output, findings, the diff, refused host names and failure messages are not logged. For the mirror agent, which reads browsing history.",
