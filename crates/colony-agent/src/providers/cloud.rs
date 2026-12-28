@@ -5,7 +5,7 @@
 //! The API follows OpenAI's format for compatibility.
 
 use crate::provider::{
-    CompletionRequest, CompletionStream, ModelProvider, ProviderHealth,
+    CompletionRequest, CompletionStream, ContentBlock, ModelProvider, ProviderHealth,
     StreamEvent as ProviderStreamEvent,
 };
 use crate::{AgentError, Result};
@@ -49,11 +49,25 @@ impl CloudProvider {
 
         for msg in &request.messages {
             let role = format!("{:?}", msg.role).to_lowercase();
-            let content = match &msg.content {
-                crate::provider::MessageContent::Text(t) => t.clone(),
-                crate::provider::MessageContent::Blocks(_) => String::new(),
-            };
-            messages.push(ChatMessage { role, content });
+            // ponytail: the cloud API's messages are text only, so a tool result goes as text;
+            // send it as one when the API has a field for it.
+            let mut parts = vec![msg.content.text()];
+            for block in msg.content.blocks() {
+                match block {
+                    ContentBlock::ToolUse { name, input, .. } => {
+                        parts.push(format!("Tool call: {name} {input}"));
+                    }
+                    ContentBlock::ToolResult { content, .. } => {
+                        parts.push(format!("Tool result: {content}"));
+                    }
+                    _ => {}
+                }
+            }
+            parts.retain(|p| !p.is_empty());
+            messages.push(ChatMessage {
+                role,
+                content: parts.join("\n"),
+            });
         }
 
         let tools = if request.tools.is_empty() {

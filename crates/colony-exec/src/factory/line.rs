@@ -877,7 +877,7 @@ pub(super) fn read_verdicts(text: &str, count: usize) -> Result<Vec<(bool, Strin
             Some(w) if w.eq_ignore_ascii_case("FAIL") => false,
             _ => continue,
         };
-        let saw = rest[4..].trim_matches(|c: char| c.is_whitespace() || "*-:`".contains(c));
+        let saw = rest[4..].trim_matches(|c: char| c.is_whitespace() || "*-:".contains(c));
         if let Some(slot) = slot {
             *slot = Some((pass, saw.to_string()));
         }

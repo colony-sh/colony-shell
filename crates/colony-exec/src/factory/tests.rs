@@ -254,13 +254,13 @@ fn a_plan_needs_a_spec_checks_and_three_scenarios() {
 fn a_scenario_without_a_verdict_voids_the_run() {
     let text = "I will report SCENARIO 1: PASS or FAIL\n\
                 SCENARIO 1: PASS - at first\n\
-                - **SCENARIO 1: FAIL - it printed nothing**\n\
+                - **SCENARIO 1: FAIL - `--to-c` printed nothing**\n\
                 scenario 2: pass \u{2014} fine\n\
                 SCENARIO 9: PASS - no such one\n";
     assert_eq!(
         read_verdicts(text, 2).unwrap(),
         [
-            (false, "it printed nothing".to_string()),
+            (false, "`--to-c` printed nothing".to_string()),
             (true, "\u{2014} fine".to_string())
         ]
     );
