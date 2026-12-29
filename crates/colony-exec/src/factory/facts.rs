@@ -14,6 +14,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
+use super::projects::{Project, NO_PROJECT};
 use super::{State, Work, WORK_MOVED, WORK_RELEASED, WORK_STARTED};
 use crate::heartbeat::{HEARTBEAT_ANSWERED, HEARTBEAT_FIRED};
 
@@ -27,10 +28,11 @@ const RESULT_MAX: usize = 256 * 1024;
 
 const TABLES: &str = "
 CREATE TABLE work(id INTEGER, title TEXT, repo TEXT, source TEXT, state TEXT,
-    filed_at INTEGER, ended_at INTEGER, fails INTEGER);
-CREATE TABLE steps(work INTEGER, repo TEXT, state TEXT, started_at INTEGER, seconds INTEGER, failed INTEGER);
+    filed_at INTEGER, ended_at INTEGER, fails INTEGER, project TEXT);
+CREATE TABLE steps(work INTEGER, repo TEXT, state TEXT, started_at INTEGER, seconds INTEGER, failed INTEGER,
+    project TEXT);
 CREATE TABLE runs(agent TEXT, work INTEGER, repo TEXT, started_at INTEGER, seconds INTEGER,
-    tokens INTEGER, outcome TEXT);
+    tokens INTEGER, outcome TEXT, project TEXT);
 ";
 
 /// A repository's short name.
@@ -45,22 +47,41 @@ fn state_name(state: State) -> String {
     state.to_string().replace(' ', "_")
 }
 
-/// Fill the tables, for one repository or for all.
+/// What a dashboard is narrowed to.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Only<'a> {
+    /// A repository, by its short name.
+    pub repo: Option<&'a str>,
+    /// A project, or [`NO_PROJECT`].
+    pub project: Option<i64>,
+}
+
+impl Only<'_> {
+    /// Whether what is in `project` is counted.
+    pub fn in_project(self, project: Option<&Project>) -> bool {
+        self.project
+            .map_or(true, |id| project.map_or(NO_PROJECT, |p| p.id) == id)
+    }
+}
+
+/// Fill the tables, for one repository or for all, and for one project or for all.
 pub(super) fn fill(
     db: &mut Connection,
     log: &EventLog,
     work: &Work,
-    only: Option<&str>,
+    only: Only<'_>,
 ) -> Result<(), String> {
     let tx = db.transaction().map_err(|e| e.to_string())?;
     tx.execute_batch(TABLES).map_err(|e| e.to_string())?;
-    let wanted = |repo: &str| only.is_none() || only == Some(repo);
+    let wanted = |repo: Option<&str>| only.repo.is_none() || only.repo == repo;
     let now = chrono::Utc::now().timestamp_millis();
     for item in work.iter() {
         let repo = short(&item.filing.repo);
-        if !wanted(&repo) {
+        let project = work.project_of(&item.filing.repo);
+        if !wanted(Some(&repo)) || !only.in_project(project) {
             continue;
         }
+        let project = project.map(|p| p.name.as_str());
         let over = |s: State| matches!(s, State::Merged | State::Dropped);
         let first = item.history.first().map_or(0, |s| s.at);
         let end = item
@@ -70,7 +91,7 @@ pub(super) fn fill(
             .map(|s| s.at / 1000);
         let fails = item.history.iter().filter(|s| s.failed).count();
         tx.execute(
-            "INSERT INTO work VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO work VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 item.id,
                 item.filing.title,
@@ -79,7 +100,8 @@ pub(super) fn fill(
                 state_name(item.state),
                 first / 1000,
                 end,
-                fails
+                fails,
+                project
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -89,14 +111,15 @@ pub(super) fn fill(
             }
             let next = item.history.get(n + 1);
             tx.execute(
-                "INSERT INTO steps VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO steps VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     item.id,
                     repo,
                     state_name(step.state),
                     step.at / 1000,
                     (next.map_or(now, |s| s.at) - step.at) / 1000,
-                    next.is_some_and(|s| s.failed)
+                    next.is_some_and(|s| s.failed),
+                    project
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -138,11 +161,16 @@ pub(super) fn fill(
                     };
                     let item = on.get(&agent).and_then(|id| work.get(*id));
                     let repo = item.map(|i| short(&i.filing.repo));
-                    if !(only.is_none() || repo.as_deref().is_some_and(wanted)) {
+                    // A station's run is its work's; any other is its agent's own.
+                    let project = match item {
+                        Some(i) => work.project_of(&i.filing.repo),
+                        None => work.project_of_agent(&agent),
+                    };
+                    if !wanted(repo.as_deref()) || !only.in_project(project) {
                         continue;
                     }
                     tx.execute(
-                        "INSERT INTO runs VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        "INSERT INTO runs VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                         params![
                             agent,
                             item.map(|i| i.id),
@@ -150,7 +178,8 @@ pub(super) fn fill(
                             start / 1000,
                             (ev.at_ms - start) / 1000,
                             ev.data["tokens"].as_u64().unwrap_or(0),
-                            ev.data["outcome"].as_str()
+                            ev.data["outcome"].as_str(),
+                            project.map(|p| p.name.as_str())
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -166,7 +195,7 @@ pub(super) fn fill(
 pub(super) fn query(
     log: &EventLog,
     work: &Work,
-    only: Option<&str>,
+    only: Only<'_>,
     queries: &[String],
 ) -> Result<Vec<Value>, String> {
     let mut db = Connection::open_in_memory().map_err(|e| e.to_string())?;

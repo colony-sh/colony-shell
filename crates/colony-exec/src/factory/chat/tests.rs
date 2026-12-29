@@ -32,14 +32,14 @@ fn a_message_waits_until_an_answer_that_covers_it() {
     let (_dir, log) = log();
     let waiting = || Work::from_log(&log).unwrap().chat.waiting();
     assert_eq!(waiting(), None);
-    let first = say(&log, "ade", " hi ").unwrap();
-    let second = say(&log, "ade", "and?").unwrap();
+    let first = say(&log, "ade", " hi ", None).unwrap();
+    let second = say(&log, "ade", "and?", None).unwrap();
     assert_eq!(waiting(), Some(second));
     post(&log, first, Said::default()).unwrap();
     assert_eq!(waiting(), Some(second));
     failed(&log, second, "no").unwrap();
     assert_eq!(waiting(), None);
-    assert!(say(&log, "ade", "  ").is_err());
+    assert!(say(&log, "ade", "  ", None).is_err());
 }
 
 #[test]
@@ -113,9 +113,9 @@ fn it_stages_on_its_own_and_the_rest_waits_for_a_yes() {
     assert_eq!(work.get(3).unwrap().answer.as_deref(), Some(RETRY));
     let queue: Vec<u64> = work.queue().iter().map(|i| i.id).collect();
     assert_eq!(queue, [3, 1, 2, 4]);
-    assert!(work.chat.directions(&repo).contains("- Only bugs"));
+    assert!(work.standing(&repo).contains("- Only bugs"));
     end_direction(&log, "ade", work.chat.directions[0].id).unwrap();
-    assert_eq!(Work::from_log(&log).unwrap().chat.directions(&repo), "");
+    assert_eq!(Work::from_log(&log).unwrap().standing(&repo), "");
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn a_dashboard_only_reads_the_facts() {
     line(&log, &repo(dir.path()));
     let outside = dir.path().join("outside.db");
     let ask = |repo: Option<&str>, sql: &str| {
-        query(&log, repo, &[sql.to_string()]).unwrap()["results"][0].clone()
+        query(&log, repo, None, &[sql.to_string()]).unwrap()["results"][0].clone()
     };
     let by_state = ask(
         None,
@@ -236,4 +236,122 @@ fn a_question_that_takes_words_is_not_answered_with_a_choice() {
         "{results:?}"
     );
     assert_eq!(Work::from_log(&log).unwrap().get(3).unwrap().answer, None);
+}
+
+fn project(log: &EventLog, name: &str, repo: &Path) -> i64 {
+    let draft = crate::factory::projects::Draft {
+        name: name.to_string(),
+        goals: format!("Goals of {name}"),
+        repos: vec![repo.to_path_buf()],
+        ..Default::default()
+    };
+    crate::factory::projects::save(log, "ade", draft).unwrap()
+}
+
+#[test]
+fn a_direction_said_in_a_project_is_for_it() {
+    let (dir, log) = log();
+    let repo = repo(dir.path()).canonicalize().unwrap();
+    let id = project(&log, "One", &repo);
+    let upto = say(&log, "ade", "only bugs here", Some(id)).unwrap();
+    assert!(say(&log, "ade", "hi", Some(99)).is_err());
+    let actions = json!([
+        { "do": "direct", "text": "here" },
+        { "do": "direct", "text": "everywhere", "project": null },
+        { "do": "direct", "text": "there", "repo": "repo" },
+        { "do": "direct", "text": "nowhere", "project": 99 },
+    ]);
+    // The repository is known from the project: no work was ever filed there.
+    let stage = json!([{ "title": "New", "repo": "repo" }]);
+    let said = accept(
+        &log,
+        reply(json!({ "say": "", "stage": stage, "do": actions })),
+        upto,
+    )
+    .unwrap();
+    let texts: Vec<&str> = said.actions.iter().map(|a| a.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Standing direction for the project One: here",
+            "Standing direction: everywhere",
+            "Standing direction in repo: there",
+        ]
+    );
+    assert_eq!(said.staged, [1]);
+    assert_eq!(said.notes, ["Left out an action: no project 99"]);
+    post(&log, upto, said).unwrap();
+    let message = Work::from_log(&log)
+        .unwrap()
+        .chat
+        .messages
+        .last()
+        .unwrap()
+        .id;
+    decide(&log, "ade", message, true).unwrap();
+    let kept: Vec<Option<i64>> = Work::from_log(&log)
+        .unwrap()
+        .chat
+        .directions
+        .iter()
+        .map(|d| d.project)
+        .collect();
+    assert_eq!(kept, [Some(id), None, None]);
+
+    // Deleted before the answer came: the direction does not become one for everything.
+    crate::factory::projects::remove(&log, "ade", id).unwrap();
+    let late = reply(json!({ "say": "", "do": [{ "do": "direct", "text": "here" }] }));
+    let said = accept(&log, late, upto).unwrap();
+    assert!(said.actions.is_empty());
+}
+
+#[test]
+fn the_coordinator_is_told_of_projects_only_when_there_are_any() {
+    let (dir, log) = log();
+    let repo = repo(dir.path()).canonicalize().unwrap();
+    line(&log, &repo);
+    let first = say(&log, "ade", "hi", None).unwrap();
+    let told = brief(&Work::from_log(&log).unwrap(), first);
+    assert!(!told.to_lowercase().contains("project"), "{told}");
+    let export = dir.path().join("export");
+    snapshot(&log, &Work::from_log(&log).unwrap(), &export).unwrap();
+    let state = std::fs::read_to_string(export.join("state.json")).unwrap();
+    assert!(!state.contains("project"), "{state}");
+
+    let id = project(&log, "One", &repo);
+    let upto = say(&log, "ade", "what needs me?", Some(id)).unwrap();
+    let told = brief(&Work::from_log(&log).unwrap(), upto);
+    for part in [
+        &format!("- id {id}, One: repositories repo; agents none; goals \"Goals of One\""),
+        "hi\n\n(In the project One.) what needs me?",
+    ] {
+        assert!(told.contains(part), "{part} is not in {told}");
+    }
+}
+
+#[test]
+fn figures_are_counted_by_project() {
+    let (dir, log) = log();
+    let at = |name: &str| {
+        let parent = dir.path().join(name);
+        std::fs::create_dir(&parent).unwrap();
+        repo(&parent).canonicalize().unwrap()
+    };
+    // Two repositories with one folder name, in different projects.
+    let (x, y) = (at("x"), at("y"));
+    line(&log, &x);
+    file(&log, "me", Filing::new(&y, "t4")).unwrap();
+    let one = project(&log, "One", &x);
+    let count = |only: Option<i64>| {
+        let sql = "SELECT COUNT(*), MAX(project) FROM work".to_string();
+        query(&log, None, only, &[sql]).unwrap()
+    };
+    assert_eq!(count(Some(one))["results"][0]["rows"], json!([[3, "One"]]));
+    let none = Some(crate::factory::projects::NO_PROJECT);
+    assert_eq!(count(none)["results"][0]["rows"], json!([[1, null]]));
+    assert_eq!(count(None)["results"][0]["rows"], json!([[4, "One"]]));
+    let two = project(&log, "Two", &y);
+    assert_eq!(count(Some(two))["results"][0]["rows"], json!([[1, "Two"]]));
+    assert_eq!(count(Some(two))["repos"], json!(["repo"]));
+    assert_eq!(count(none)["repos"], json!([]));
 }

@@ -25,11 +25,16 @@
 //! | `work` | | every piece of work on the factory line, newest first, with its history |
 //! | `file` | `{repo, title, brief?}` | `{id, address}`; files a piece of work, on the branch checked out in `repo` |
 //! | `chat` | | the coordinator: `{messages, directions, dashboards, thinking}` |
-//! | `say` | `{text}` | `{id}`; the coordinator answers in `chat` |
+//! | `say` | `{text, project?}` | `{id}`; the coordinator answers in `chat` |
 //! | `decide` | `{message, yes}` | `{results}`; does what a message proposes, or not |
+//! | `direct` | `{text, repo?, project?}` | `{seq}`; keeps a standing direction |
 //! | `end_direction` | `{id}` | `{seq}` |
 //! | `keep_dashboard`, `remove_dashboard` | `{message}`, `{name}` | `{seq}` |
-//! | `query` | `{queries, repo?}` | `{repos, results}`; each result is `{columns, rows}` or `{error}` |
+//! | `query` | `{queries, repo?, project?}` | `{repos, results}`; each result is `{columns, rows}` or `{error}`. Project 0 is whatever is in none |
+//! | `projects` | | `{projects, repos}`: each project is `{id, name, goals, repos, agents}`, and `repos` is every repository known, as `{repo, watched}` |
+//! | `save_project` | `{id?, name, goals, repos, agents}` | `{id}`; the whole project. What it takes in leaves any other project |
+//! | `remove_project` | `{id}` | `{seq}`; its directions end, and all else stays |
+//! | `watch`, `unwatch` | `{repo}` | `{}`; the scout looks through it every day, or no longer |
 //! | `subscribe` | `{after?}` | `{subscribed: true}`, then `{"id", "event": {...}}` for every event after `after` (default: the newest), as it is appended, until the connection closes |
 //!
 //! A connection that subscribes sends nothing more; open another for requests.
@@ -52,6 +57,9 @@ pub const PROTOCOL: u32 = 1;
 
 /// Longest request line read.
 const LINE_MAX: usize = 64 * 1024;
+
+/// How often the scout looks through a repository watched from here.
+const DAY_SECS: u64 = 24 * 3600;
 
 /// How often a subscription looks for new events.
 const SUBSCRIBE_EVERY: Duration = Duration::from_millis(200);
@@ -170,6 +178,14 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
             .as_i64()
             .ok_or_else(|| format!("{method} needs a number '{key}'"))
     };
+    // Absent: none was named.
+    let project = || match &params["project"] {
+        Value::Null => Ok(None),
+        id => id
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| format!("{method} needs a number 'project'")),
+    };
     match method {
         "hello" => Ok(json!({
             "protocol": PROTOCOL,
@@ -240,7 +256,9 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
             Ok(json!({ "id": id, "address": crate::factory::work_address(id).to_string() }))
         }
         "chat" => crate::factory::chat::json(log),
-        "say" => Ok(json!({ "id": crate::factory::chat::say(log, "ade", text("text")?)? })),
+        "say" => {
+            Ok(json!({ "id": crate::factory::chat::say(log, "ade", text("text")?, project()?)? }))
+        }
         "decide" => {
             let yes = params["yes"]
                 .as_bool()
@@ -248,6 +266,9 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
             let results = crate::factory::chat::decide(log, "ade", number("message")?, yes)?;
             Ok(json!({ "results": results }))
         }
+        "direct" => Ok(json!({ "seq": crate::factory::chat::direct(
+            log, "ade", text("text")?, params["repo"].as_str().map(PathBuf::from), project()?,
+        )? })),
         "end_direction" => {
             Ok(json!({ "seq": crate::factory::chat::end_direction(log, "ade", number("id")?)? }))
         }
@@ -260,7 +281,25 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
         "query" => {
             let queries: Vec<String> = serde_json::from_value(params["queries"].clone())
                 .map_err(|_| "query needs a list of strings 'queries'".to_string())?;
-            crate::factory::chat::query(log, params["repo"].as_str(), &queries)
+            crate::factory::chat::query(log, params["repo"].as_str(), project()?, &queries)
+        }
+        "projects" => crate::factory::projects::json(log),
+        "save_project" => {
+            let draft =
+                serde_json::from_value(params.clone()).map_err(|e| format!("save_project: {e}"))?;
+            Ok(json!({ "id": crate::factory::projects::save(log, "ade", draft)? }))
+        }
+        "remove_project" => {
+            Ok(json!({ "seq": crate::factory::projects::remove(log, "ade", number("id")?)? }))
+        }
+        "watch" => {
+            let filing = crate::factory::Filing::new(text("repo")?, "");
+            crate::factory::scout::watch(log, "ade", filing, DAY_SECS)?;
+            Ok(json!({}))
+        }
+        "unwatch" => {
+            crate::factory::scout::unwatch(log, "ade", Path::new(text("repo")?))?;
+            Ok(json!({}))
         }
         "" => Err("missing method".to_string()),
         other => Err(format!("unknown method '{other}'")),

@@ -232,7 +232,8 @@ fn in_sandbox(
             config.cancel = Some(std::sync::Arc::clone(&cancel));
             let watch = sandbox.as_ref().map(|s| s.watch(cancel));
             let body = format!(
-                "{body}{}{}{}",
+                "{body}{}{}{}{}",
+                beat.standing,
                 crate::agents::notes_prompt(&beat.notes),
                 crate::agents::unanswered_prompt(&beat.unanswered),
                 crate::agents::messages_prompt(&beat.messages)
@@ -751,6 +752,8 @@ mod agent_beat {
         pub(super) name: String,
         pub(super) run: u64,
         pub(super) spec: AgentSpec,
+        /// The goals and directions of its project, which come after its charter.
+        pub(super) standing: String,
         /// The notes it keeps, which its prompt ends with.
         pub(super) notes: Vec<String>,
         /// The messages left for this run, which come after the notes.
@@ -863,6 +866,7 @@ mod agent_beat {
                 agent.state
             )));
         }
+        let standing = crate::factory::projects::for_agent(log, name).map_err(agent_err)?;
         let run = agent.runs + 1;
         let run_addr = agents::run_address(name, run);
         let spent = agents::tokens_today(log, name).map_err(agent_err)?;
@@ -918,6 +922,7 @@ mod agent_beat {
             name: name.to_string(),
             run,
             spec: agent.spec.clone(),
+            standing,
             notes: agent.notes.clone(),
             messages: agent.messages.clone(),
             unanswered: agent.unanswered.clone(),
@@ -1027,6 +1032,7 @@ mod agent_beat {
             .map_err(db_error)?;
             return Err(agent_err(why));
         }
+        let standing = crate::factory::projects::for_agent(log, name).map_err(agent_err)?;
         let changed = log
             .append(
                 actor,
@@ -1041,6 +1047,7 @@ mod agent_beat {
                 name: name.to_string(),
                 run: agent.runs,
                 spec: agent.spec.clone(),
+                standing,
                 notes: agent.notes.clone(),
                 // ponytail: the beat that started this run took its messages; a resumed part
                 // goes on from the run's own words and answers without them.

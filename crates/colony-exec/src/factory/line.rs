@@ -599,7 +599,7 @@ fn plan(log: &EventLog, item: &Item) -> Result<Next, String> {
         item.filing.brief,
         hosts(&item.filing)
     );
-    brief.push_str(&Work::from_log(log)?.chat.directions(repo));
+    brief.push_str(&Work::from_log(log)?.standing(repo));
     if let Some(plan) = &item.plan {
         brief.push_str(&format!(
             "\n# The plan so far\n\n/work holds what was built from it, if anything. Write all three files again, \

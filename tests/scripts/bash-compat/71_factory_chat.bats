@@ -97,6 +97,9 @@ PY
     [ "$(q "SELECT COUNT(*) FROM events WHERE kind IN ('AskAnswered', 'DirectionKept')")" = 0 ]
     for _ in $(seq 100); do [ "$(q "SELECT COUNT(*) FROM events WHERE kind = 'ReportPosted' AND subject = 'colony://local/data/work/2'")" = 1 ] && break; sleep 0.1; done
 
+    # The repository joins a project, whose goals the planner of work 2 is told.
+    run ade "{\"id\": 1, \"method\": \"save_project\", \"params\": {\"name\": \"Tools\", \"goals\": \"Small and fast\", \"repos\": [\"$work/project\"]}}"
+    [[ "$output" == *'"result":{"id":'* ]]
     id="$(chat 'm["id"]')"
     run ade "{\"id\": 1, \"method\": \"decide\", \"params\": {\"message\": $id, \"yes\": true}}"
     [[ "$output" == *"Done: Start #2 Add a flag"*"Done: Standing direction: Only bugs"* ]]
@@ -106,6 +109,7 @@ PY
     # The planner of the work it started is told the direction.
     for _ in $(seq 300); do grep -q 'Standing directions from the person.*Only bugs' "$work/ollama/requests.jsonl" && break; sleep 0.1; done
     grep -q 'Standing directions from the person.*Only bugs' "$work/ollama/requests.jsonl"
+    grep -q 'part of Tools.*Small and fast.*Standing directions from the person.*Only bugs' "$work/ollama/requests.jsonl"
 
     ade "{\"id\": 1, \"method\": \"keep_dashboard\", \"params\": {\"message\": $id}}" > /dev/null
     ade '{"id": 1, "method": "chat"}' > "$work/chat.json"

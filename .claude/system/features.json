@@ -2034,6 +2034,21 @@
         "Started 2026-12-28: asked by the human",
         "Completed 2026-12-28: colony-exec lib 615, BATS 61+63+64+66-71 47/47, clippy clean. Not deployed to the soak binaries"
       ]
+    },
+    {
+      "id": "F100",
+      "name": "Projects",
+      "description": "A project groups repositories and agents, with goals in the person's words and standing directions of its own. Events ProjectSaved and ProjectRemoved; ADE methods projects, save_project, remove_project, direct, watch and unwatch, and a project on say and query. A repository or an agent is in one project at most, and work follows its repository. The scout and the planner are told the goals and directions of their repository's project, the coordinator those of all, and a project's own agents theirs. With no project, every prompt is as it was.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F090",
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-29: design approved by the human",
+        "Completed 2026-12-29: cargo test --workspace 2246, BATS 61+63-73 all ok, clippy clean. Not deployed to the soak binaries"
+      ]
     }
   ]
 }
