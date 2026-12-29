@@ -11,7 +11,8 @@
 //!
 //! Work is filed by you, or found and staged by the scout ([`scout`]), which waits for you.
 //!
-//! You can also tell the coordinator what you want, in words ([`chat`]).
+//! You can also tell the coordinator what you want, in words ([`chat`]), and group repositories
+//! and agents into projects with goals of their own ([`projects`]).
 //!
 //! What the line does not take an agent's word for:
 //!
@@ -27,6 +28,7 @@ mod cli;
 mod facts;
 mod git;
 mod line;
+pub mod projects;
 pub mod scout;
 
 use std::collections::BTreeMap;
@@ -262,6 +264,7 @@ pub struct Work {
     by_id: BTreeMap<u64, Item>,
     /// The repositories the scout looks through.
     pub watches: BTreeMap<PathBuf, scout::Watch>,
+    pub projects: Vec<projects::Project>,
     pub chat: chat::Chat,
 }
 
@@ -282,7 +285,10 @@ impl Work {
 
     /// Fold one event in. A move applies only from the state it names.
     pub fn apply(&mut self, ev: &Event) {
-        if scout::apply(&mut self.watches, ev) || self.chat.apply(ev) {
+        if scout::apply(&mut self.watches, ev)
+            || projects::apply(&mut self.projects, &mut self.chat, ev)
+            || self.chat.apply(ev)
+        {
             return;
         }
         let Some(scope) = ev

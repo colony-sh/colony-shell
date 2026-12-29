@@ -23,7 +23,7 @@ use super::{
 pub const CHAT_POSTED: &str = "ChatPosted";
 /// Event: you answered a list of actions. Data: `{message, yes, results}`.
 pub const PROPOSAL_ANSWERED: &str = "ProposalAnswered";
-/// Event: a standing direction holds from now on. Data: `{text, repo}`.
+/// Event: a standing direction holds from now on. Data: `{text, repo, project?}`.
 pub const DIRECTION_KEPT: &str = "DirectionKept";
 /// Event: it no longer does. Data: `{id}`, the event that kept it.
 pub const DIRECTION_ENDED: &str = "DirectionEnded";
@@ -54,6 +54,9 @@ pub struct Said {
     /// You said it, and not the coordinator.
     pub you: bool,
     pub text: String,
+    /// The project you were in when you said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<i64>,
     /// The last of your messages it answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answers: Option<i64>,
@@ -110,6 +113,8 @@ enum Action {
         text: String,
         #[serde(default)]
         repo: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<i64>,
     },
     EndDirection {
         id: i64,
@@ -136,6 +141,8 @@ pub struct Direction {
     pub text: String,
     /// `None`: every repository.
     pub repo: Option<PathBuf>,
+    /// The project it is for. `None`: every one.
+    pub project: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,6 +218,7 @@ impl Chat {
                 id: ev.seq,
                 text: ev.data["text"].as_str().unwrap_or_default().to_string(),
                 repo: ev.data["repo"].as_str().map(PathBuf::from),
+                project: ev.data["project"].as_i64(),
             }),
             DIRECTION_ENDED => {
                 let id = ev.data["id"].as_i64();
@@ -236,6 +244,11 @@ impl Chat {
         true
     }
 
+    /// The project your message `id` was said in.
+    fn project_at(&self, id: i64) -> Option<i64> {
+        self.messages.iter().find(|m| m.id == id)?.said.project
+    }
+
     /// The last of your messages, if the coordinator has not answered it.
     pub(super) fn waiting(&self) -> Option<i64> {
         let last = self.messages.iter().rfind(|m| m.said.you)?.id;
@@ -243,12 +256,27 @@ impl Chat {
         (Some(last) > answered).then_some(last)
     }
 
-    /// The standing directions for a repository, as a part of a station's brief.
-    pub(super) fn directions(&self, repo: &Path) -> String {
+    /// A project was deleted, and its directions end with it.
+    pub(super) fn project_removed(&mut self, id: i64) {
+        self.directions.retain(|d| d.project != Some(id));
+    }
+
+    /// The standing directions for a project's own agents: its own, and those for everything.
+    pub(super) fn directions_for_agents(&self, project: i64) -> String {
+        self.directions
+            .iter()
+            .filter(|d| d.repo.is_none() && d.project.map_or(true, |p| p == project))
+            .map(|d| format!("- {}\n", d.text))
+            .collect()
+    }
+
+    /// The standing directions for a repository in `project`, as a part of a station's brief.
+    pub(super) fn directions(&self, repo: &Path, project: Option<i64>) -> String {
         let lines: String = self
             .directions
             .iter()
             .filter(|d| d.repo.as_deref().map_or(true, |r| r == repo))
+            .filter(|d| d.project.is_none() || d.project == project)
             .map(|d| format!("- {}\n", d.text))
             .collect();
         if lines.is_empty() {
@@ -262,8 +290,9 @@ impl Chat {
 // What you do
 // ---------------------------------------------------------------------------
 
-/// Say something to the coordinator. Returns the message's id.
-pub fn say(log: &EventLog, actor: &str, text: &str) -> Result<i64, String> {
+/// Say something to the coordinator, from within a project if you are in one. Returns the
+/// message's id.
+pub fn say(log: &EventLog, actor: &str, text: &str, project: Option<i64>) -> Result<i64, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("the message is empty".to_string());
@@ -271,9 +300,13 @@ pub fn say(log: &EventLog, actor: &str, text: &str) -> Result<i64, String> {
     if text.chars().count() > SAY_MAX {
         return Err(format!("the message is longer than {SAY_MAX} characters"));
     }
+    if let Some(id) = project {
+        Work::from_log(log)?.project(id)?;
+    }
     let said = Said {
         you: true,
         text: text.to_string(),
+        project,
         ..Said::default()
     };
     append(log, actor, CHAT_POSTED, &said)
@@ -303,7 +336,7 @@ pub fn decide(log: &EventLog, actor: &str, id: i64, yes: bool) -> Result<Vec<Str
             // Each sees what the one before it did.
             let done = Work::from_log(log).and_then(|work| action.run(log, actor, &work));
             results.push(match done {
-                Ok(()) => format!("Done: {text}"),
+                Ok(_) => format!("Done: {text}"),
                 Err(why) => format!("Not done: {text}. {why}"),
             });
         }
@@ -311,6 +344,25 @@ pub fn decide(log: &EventLog, actor: &str, id: i64, yes: bool) -> Result<Vec<Str
     let data = json!({ "message": id, "yes": yes, "results": results });
     append(log, actor, PROPOSAL_ANSWERED, &data)?;
     Ok(results)
+}
+
+/// Keep a standing direction you wrote yourself: for a repository, for a project, or for
+/// everything.
+pub fn direct(
+    log: &EventLog,
+    actor: &str,
+    text: &str,
+    repo: Option<PathBuf>,
+    project: Option<i64>,
+) -> Result<i64, String> {
+    let work = Work::from_log(log)?;
+    let text = text.to_string();
+    let direction = Action::Direct {
+        text,
+        repo,
+        project,
+    };
+    direction.propose(&work)?.action.run(log, actor, &work)
 }
 
 /// End a standing direction.
@@ -356,14 +408,23 @@ pub fn json(log: &EventLog) -> Result<Value, String> {
     }))
 }
 
-/// Run a dashboard's queries, over one repository (by its short name) or all.
-pub fn query(log: &EventLog, repo: Option<&str>, queries: &[String]) -> Result<Value, String> {
+/// Run a dashboard's queries, over one repository (by its short name) or all, of one project
+/// ([`super::projects::NO_PROJECT`]: of none) or all.
+pub fn query(
+    log: &EventLog,
+    repo: Option<&str>,
+    project: Option<i64>,
+    queries: &[String],
+) -> Result<Value, String> {
     if queries.len() > BLOCKS_MAX {
         return Err(format!("more than {BLOCKS_MAX} queries"));
     }
     let work = Work::from_log(log)?;
-    let repos: Vec<String> = repos(&work).iter().map(|r| facts::short(r)).collect();
-    let results = facts::query(log, &work, repo, queries)?;
+    let only = facts::Only { repo, project };
+    let mut repos = repos(&work);
+    repos.retain(|r| only.in_project(work.project_of(r)));
+    let repos: Vec<String> = repos.iter().map(|r| facts::short(r)).collect();
+    let results = facts::query(log, &work, only, queries)?;
     Ok(json!({ "repos": repos, "results": results }))
 }
 
@@ -373,10 +434,12 @@ fn append(log: &EventLog, actor: &str, kind: &str, data: &impl Serialize) -> Res
         .map_err(|e| e.to_string())
 }
 
-/// Every repository the factory knows.
-fn repos(work: &Work) -> Vec<PathBuf> {
+/// Every repository the factory knows: it worked there, looks for work there, or you put it in
+/// a project.
+pub(super) fn repos(work: &Work) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = work.iter().map(|i| i.filing.repo.clone()).collect();
     all.extend(work.watches.keys().cloned());
+    all.extend(work.projects.iter().flat_map(|p| p.repos.iter().cloned()));
     all.sort();
     all.dedup();
     all
@@ -455,17 +518,24 @@ impl Action {
                     ids.iter().filter_map(|i| work.get(*i)).map(name).collect();
                 format!("Do first: {}", names.join(", then "))
             }
-            Self::Direct { text, repo } => {
+            Self::Direct {
+                text,
+                repo,
+                project,
+            } => {
                 *text = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 if text.is_empty() || text.chars().count() > DIRECTION_MAX {
                     return Err("the direction is empty or too long".to_string());
                 }
-                let place = match repo {
-                    Some(named) => {
+                let place = match (repo, *project) {
+                    // A repository is the narrower of the two.
+                    (Some(named), _) => {
                         *named = known(work, named)?;
+                        *project = None;
                         format!(" in {}", facts::short(named))
                     }
-                    None => String::new(),
+                    (None, Some(id)) => format!(" for the project {}", work.project(id)?.name),
+                    (None, None) => String::new(),
                 };
                 format!("Standing direction{place}: {text}")
             }
@@ -496,7 +566,7 @@ impl Action {
     }
 
     /// Do it, as whoever said yes.
-    fn run(&self, log: &EventLog, actor: &str, work: &Work) -> Result<(), String> {
+    fn run(&self, log: &EventLog, actor: &str, work: &Work) -> Result<i64, String> {
         // The line may have moved on since it was proposed.
         self.clone().propose(work)?;
         let answer = |id: u64, answer: &str| {
@@ -522,13 +592,19 @@ impl Action {
                 &json!({ "repo": repo }),
             ),
             Self::Order { work } => append(log, actor, WORK_RANKED, &json!({ "work": work })),
-            Self::Direct { text, repo } => {
-                let data = json!({ "text": text, "repo": repo });
+            Self::Direct {
+                text,
+                repo,
+                project,
+            } => {
+                let mut data = json!({ "text": text, "repo": repo });
+                if let Some(id) = project {
+                    data["project"] = json!(id);
+                }
                 append(log, actor, DIRECTION_KEPT, &data)
             }
             Self::EndDirection { id } => append(log, actor, DIRECTION_ENDED, &json!({ "id": id })),
         }
-        .map(|_| ())
     }
 }
 
@@ -643,7 +719,16 @@ fn accept(log: &EventLog, reply: Reply, upto: i64) -> Result<Said, String> {
         }
     }
     work = Work::from_log(log)?;
-    let asked = reply.actions.into_iter().map(|value| {
+    // The project you were in when you said what this answers.
+    let project = work.chat.project_at(upto);
+    let asked = reply.actions.into_iter().map(|mut value| {
+        // Said in a project, a direction is for that project unless the reply says otherwise.
+        if value["do"] == "direct" && value.get("repo").is_none() && value.get("project").is_none()
+        {
+            if let Some(id) = project {
+                value["project"] = json!(id);
+            }
+        }
         serde_json::from_value::<Action>(value.clone())
             .map_err(|_| format!("no such action: {}", cut(&value.to_string(), 200)))
     });
@@ -710,7 +795,7 @@ fn snapshot(log: &EventLog, work: &Work, dir: &Path) -> Result<(), String> {
             |a| json!({ "name": a.name, "state": a.state, "does": a.spec.charter, "runs": a.runs }),
         )
         .collect();
-    let state = json!({
+    let mut state = json!({
         "work": items,
         "repositories": repos(work),
         "scouts": work.watches.values().map(|w| json!({
@@ -721,10 +806,51 @@ fn snapshot(log: &EventLog, work: &Work, dir: &Path) -> Result<(), String> {
         "dashboards": work.chat.dashboards,
         "agents": agents,
     });
+    if !work.projects.is_empty() {
+        state["projects"] = json!(work.projects);
+    }
     let state = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("state.json"), state).map_err(io)?;
     let mut db = rusqlite::Connection::open(dir.join("facts.db")).map_err(|e| e.to_string())?;
-    facts::fill(&mut db, log, work, None)
+    facts::fill(&mut db, log, work, facts::Only::default())
+}
+
+/// The projects, and what they change about answering. Empty when there are none.
+fn projects_part(work: &Work) -> String {
+    if work.projects.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "\n# Projects\n\nThe person groups repositories and agents into projects. Work belongs to \
+         its repository's project. When a message says which project it was written in, answer \
+         about that project, unless the person asks for more. `state.json` has them under \
+         `projects`, and each table in `facts.db` has a last column `project`: the project's \
+         name, or null. The person can narrow a dashboard to one project too. \
+         `{\"do\": \"direct\", \"text\": \"...\", \"project\": <id>}` is a direction for one project. \
+         Without `project` or `repo` it is for the project the person is in; give \
+         `\"project\": null` for one that holds everywhere. You cannot make or change a \
+         project: the person does that in the app.\n\n",
+    );
+    for p in &work.projects {
+        let repos: Vec<String> = p.repos.iter().map(|r| facts::short(r)).collect();
+        out.push_str(&format!(
+            "- id {}, {}: repositories {}; agents {}; goals {}\n",
+            p.id,
+            p.name,
+            listed(&repos),
+            listed(&p.agents),
+            Value::from(p.goals.as_str())
+        ));
+    }
+    out
+}
+
+fn listed(names: &[String]) -> String {
+    if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    }
 }
 
 /// What most questions need, so that it can often answer without looking further. Titles are
@@ -744,12 +870,15 @@ fn brief(work: &Work, upto: i64) -> String {
         };
         out.push_str(&format!("- {} ({scout})\n", repo.display()));
     }
+    out.push_str(&projects_part(work));
     out.push_str("\n# Standing directions\n\n");
     for d in &work.chat.directions {
-        let place = d
-            .repo
-            .as_deref()
-            .map_or("everywhere".to_string(), facts::short);
+        let project = d.project.and_then(|id| work.project(id).ok());
+        let place = match (d.repo.as_deref(), project) {
+            (Some(repo), _) => facts::short(repo),
+            (None, Some(p)) => format!("the project {}", p.name),
+            (None, None) => "everywhere".to_string(),
+        };
         out.push_str(&format!("- id {}, {place}: {}\n", d.id, d.text));
     }
     out.push_str("\n# Open work\n\n");
@@ -786,6 +915,9 @@ fn brief(work: &Work, upto: i64) -> String {
     for m in &before[before.len().saturating_sub(RECALL)..] {
         let mut data =
             json!({ "from": if m.said.you { "person" } else { "you" }, "text": m.said.text });
+        if let Some(p) = m.said.project.and_then(|id| work.project(id).ok()) {
+            data["in_project"] = json!(p.name);
+        }
         if !m.said.actions.is_empty() {
             let texts: Vec<&str> = m.said.actions.iter().map(|a| a.text.as_str()).collect();
             data["proposed"] = json!(texts);
@@ -799,6 +931,9 @@ fn brief(work: &Work, upto: i64) -> String {
     }
     out.push_str("\n# What the person says now\n\n");
     for m in new {
+        if let Some(p) = m.said.project.and_then(|id| work.project(id).ok()) {
+            out.push_str(&format!("(In the project {}.) ", p.name));
+        }
         out.push_str(&format!("{}\n\n", m.said.text));
     }
     out

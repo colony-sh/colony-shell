@@ -134,6 +134,18 @@ pub fn watch(
     Ok(watch)
 }
 
+/// Stop a repository's scout. One that is gone from the disk can still be named by the path
+/// it had.
+pub fn unwatch(log: &EventLog, actor: &str, dir: &Path) -> Result<(), String> {
+    let repo = git::top(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !Work::from_log(log)?.watches.contains_key(&repo) {
+        return Err(format!("{} is not watched", repo.display()));
+    }
+    log.append(actor, REPO_UNWATCHED, None, None, json!({ "repo": repo }))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Something the daemon found on GitHub for the scout to judge.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Lead {
@@ -256,7 +268,7 @@ fn brief(
         },
         hosts(filing)
     );
-    out.push_str(&work.chat.directions(&filing.repo));
+    out.push_str(&work.standing(&filing.repo));
     for note in notes {
         out.push_str(&format!("\n{note}\n"));
     }
