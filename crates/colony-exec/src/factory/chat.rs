@@ -547,14 +547,27 @@ impl Action {
         };
         let detail = match &self {
             Self::Start { work: id } => work.get(*id).map(|item| {
-                let Filing { repo, brief, .. } = &item.filing;
+                let Filing {
+                    repo,
+                    brief,
+                    factory,
+                    ..
+                } = &item.filing;
                 let left = brief.chars().count().saturating_sub(DETAIL_MAX);
                 let mut shown: String = brief.chars().take(DETAIL_MAX).collect();
                 if left > 0 {
                     shown.push_str(&format!("… and {left} more characters, in its details"));
                 }
                 let place = facts::short(repo);
-                format!("In {place}. {} Brief: {shown}", hosts(&item.filing))
+                let writing = if factory.writes() {
+                    format!("For the {} factory. ", factory.name())
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{writing}In {place}. {} Brief: {shown}",
+                    hosts(&item.filing)
+                )
             }),
             _ => None,
         };
@@ -634,6 +647,9 @@ struct Stage {
     brief: String,
     #[serde(default)]
     repo: PathBuf,
+    /// A name, not a [`Factory`], so that a wrong one costs only this entry.
+    #[serde(default)]
+    factory: Option<String>,
     #[serde(default)]
     start: bool,
 }
@@ -701,7 +717,9 @@ fn accept(log: &EventLog, reply: Reply, upto: i64) -> Result<Said, String> {
     for stage in reply.stage.into_iter().take(STAGE_MAX) {
         let title: String = stage.title.chars().take(TITLE_MAX).collect();
         let filed = known(&work, &stage.repo).and_then(|repo| {
+            let factory = stage.factory.as_deref().map(str::parse).transpose()?;
             let filing = Filing {
+                factory: factory.unwrap_or_default(),
                 brief: stage.brief,
                 source: Some(format!("chat@{upto}")),
                 ..Filing::new(repo, title.as_str())
@@ -891,7 +909,14 @@ fn brief(work: &Work, upto: i64) -> String {
         let title = Value::from(i.filing.title.as_str());
         let why = Value::from(i.history.last().map_or("", |s| s.why.as_str()));
         let repo = facts::short(&i.filing.repo);
-        format!("- #{} {title} in {repo}: {}{now}; {why}\n", i.id, i.state)
+        let factory = match i.filing.factory {
+            f if f.writes() => format!(" ({})", f.name()),
+            _ => String::new(),
+        };
+        format!(
+            "- #{} {title} in {repo}{factory}: {}{now}; {why}\n",
+            i.id, i.state
+        )
     };
     out.extend(work.iter().filter(|i| !over(i)).map(line));
     out.push_str("\n# Last finished\n\n");

@@ -13,7 +13,7 @@
 //!
 //! | Method | Params | Result |
 //! |---|---|---|
-//! | `hello` | | `{protocol, pid, viewport}` |
+//! | `hello` | | `{protocol, pid, viewport, factories}`; `factories` are the kinds of work `file` takes |
 //! | `agents` | | every agent: `{name, state, every_secs, on_work, next_beat, runs, image, grants, open_asks, notes, proposed_notes, messages}` |
 //! | `feed` | | what the viewport shows: `{needs_you, feed}` |
 //! | `open` | `{address}` | `{text}` for an output or diff, else `{json}` |
@@ -23,7 +23,7 @@
 //! | `run` | `{agent}` | `{seq}`; a sleeping agent's next beat fires now |
 //! | `message` | `{agent, message}` | `{seq}`; its next run's prompt ends with the message |
 //! | `work` | | every piece of work on the factory line, newest first, with its history |
-//! | `file` | `{repo, title, brief?}` | `{id, address}`; files a piece of work, on the branch checked out in `repo` |
+//! | `file` | `{repo, title, brief?, factory?}` | `{id, address}`; files a piece of work, on the branch checked out in `repo`. `factory` is `software` unless it says `marketing` or `content` |
 //! | `chat` | | the coordinator: `{messages, directions, dashboards, thinking}` |
 //! | `say` | `{text, project?}` | `{id}`; the coordinator answers in `chat` |
 //! | `decide` | `{message, yes}` | `{results}`; does what a message proposes, or not |
@@ -189,6 +189,7 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
     match method {
         "hello" => Ok(json!({
             "protocol": PROTOCOL,
+            "factories": crate::factory::Factory::ALL,
             "pid": std::process::id(),
             "viewport": std::fs::read_to_string(crate::viewport::url_file()).ok().map(|u| u.trim().to_string()),
         })),
@@ -252,6 +253,9 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
         "file" => {
             let mut filing = crate::factory::Filing::new(text("repo")?, text("title")?);
             filing.brief = params["brief"].as_str().unwrap_or_default().to_string();
+            if let Some(factory) = params["factory"].as_str() {
+                filing.factory = factory.parse()?;
+            }
             let id = crate::factory::file(log, "ade", filing)?;
             Ok(json!({ "id": id, "address": crate::factory::work_address(id).to_string() }))
         }

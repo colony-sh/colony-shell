@@ -43,6 +43,49 @@ fn a_message_waits_until_an_answer_that_covers_it() {
 }
 
 #[test]
+fn it_stages_for_the_factory_it_names() {
+    let (dir, log) = log();
+    let repo = repo(dir.path()).canonicalize().unwrap();
+    line(&log, &repo);
+    let said = accept(
+        &log,
+        reply(json!({
+            "say": "ok",
+            "stage": [
+                { "title": "Launch it", "repo": "repo", "factory": "marketing", "start": true },
+                { "title": "Sell it", "repo": "repo", "factory": "sales" },
+            ],
+        })),
+        7,
+    )
+    .unwrap();
+    assert_eq!(said.staged, [4]);
+    assert!(
+        said.notes[0].contains("no factory 'sales'"),
+        "{:?}",
+        said.notes
+    );
+    let detail = said.actions[0].detail.as_deref().unwrap();
+    assert!(
+        detail.starts_with("For the marketing factory. In repo."),
+        "{detail}"
+    );
+    let work = Work::from_log(&log).unwrap();
+    assert_eq!(work.get(4).unwrap().filing.factory.name(), "marketing");
+    assert!(brief(&work, 7).contains("\"Launch it\" in repo (marketing): staged"));
+    let rows = query(
+        &log,
+        None,
+        None,
+        &["SELECT factory, COUNT(*) FROM work GROUP BY 1".into()],
+    );
+    assert_eq!(
+        rows.unwrap()["results"][0]["rows"],
+        json!([["marketing", 1], ["software", 3]])
+    );
+}
+
+#[test]
 fn it_stages_on_its_own_and_the_rest_waits_for_a_yes() {
     let (dir, log) = log();
     let repo = repo(dir.path()).canonicalize().unwrap();
