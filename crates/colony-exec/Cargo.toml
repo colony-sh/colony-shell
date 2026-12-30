@@ -11,6 +11,7 @@ repository.workspace = true
 colony-parser.workspace = true
 colony-expand.workspace = true
 colony-history = { workspace = true }
+colony-graft = { workspace = true }
 colony-tuple = { path = "../colony-tuple" }
 colony-channels = { path = "../colony-channels" }
 colony-protocol = { path = "../colony-protocol" }

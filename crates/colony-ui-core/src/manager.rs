@@ -1,6 +1,6 @@
 use crate::component::{Color, ComponentOutput};
 use crate::context::ComponentContext;
-use crate::registry::ComponentRegistry;
+use crate::registry::{ComponentRegistry, PROMPT_LEFT, PROMPT_RIGHT};
 use crate::render::ansi::render_prompt;
 use crate::subscription::SubscriptionManager;
 
@@ -129,18 +129,8 @@ pub fn color_to_string(c: &Color) -> String {
 
 impl Default for PromptManager {
     fn default() -> Self {
-        Self::new(
-            vec![
-                "pwd".to_string(),
-                "git_branch".to_string(),
-                "git_status".to_string(),
-            ],
-            vec![
-                "model".to_string(),
-                "jobs".to_string(),
-                "exit_status".to_string(),
-            ],
-        )
+        let ids = |list: &[&str]| list.iter().map(|id| (*id).to_string()).collect();
+        Self::new(ids(PROMPT_LEFT), ids(PROMPT_RIGHT))
     }
 }
 

@@ -2407,3 +2407,10 @@
 [2026-12-30 16:25] DECISION: F102 a letter goes draft, queued, sending. One that was being sent when the daemon stopped comes back as a draft that says to look in Sent, because sending twice is worse than asking
 [2026-12-30 16:30] FIX: F102 what a removed account left in SQLite's write-ahead log: it is emptied after the delete
 [2026-12-30 16:55] PROGRESS: F102 engine done: colony-mail 22 tests, also against a real Dovecot; colony-exec 629; BATS 75 2/2 (new); clippy clean for the touched crates. The full workspace was not built here: ort's download host is blocked in this container, so CI has to. The app's Mail screen is next
+[2026-12-30 18:45] START: F104 Graft, step 1 of 5: Colony carries its own source (design approved by the human)
+[2026-12-30 18:45] DECISION: F104 the running colony judges a copy with the list it carries itself, or one its maker signed. The copy's own manifest and list count for nothing until they match
+[2026-12-30 18:45] DECISION: F104 only files git tracks are packed, so nothing you keep beside the source can end up in a binary. graft check walks every file, tracked or not, because an ignored .cargo/config.toml changes a build too
+[2026-12-30 18:45] DECISION: F104 only a release build packs the source (or COLONY_CARRY_SOURCE=1), so an ordinary debug build is no slower
+[2026-12-30 18:45] CHANGE: F104 which pieces the prompt shows moved from manager.rs to registry.rs, unchanged, because a new piece could not be shown from the open parts alone
+[2026-12-30 18:50] BUG: F104 a changed copy built in a target directory shared with another copy ran without its change. See rule 77
+[2026-12-30 19:05] COMPLETE: F104 step 1; colony-graft 11, colony-exec lib 632, colony-ui-core 114, colony-tui 242, BATS 76 5/5 (new), clippy and fmt clean, verify 10/10. A copy built from nothing, one with a new prompt piece showed it, and a copy handed out by a copy was the same file for file. Not deployed to the soak binaries

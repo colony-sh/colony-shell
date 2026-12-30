@@ -71,6 +71,7 @@ colony-parser.workspace = true
 colony-expand.workspace = true
 colony-exec.workspace = true
 colony-history = { workspace = true }
+colony-graft = { workspace = true }
 colony-protocol.workspace = true
 colony-agent = { path = "../colony-agent" }
 colony-channels.workspace = true
@@ -114,6 +115,9 @@ toml = "0.8"
 [features]
 default = ["tui"]
 tui = ["dep:colony-tui"]
+
+[build-dependencies]
+colony-graft = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
