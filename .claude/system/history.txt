@@ -2407,4 +2407,6 @@
 [2026-12-30 16:25] DECISION: F102 a letter goes draft, queued, sending. One that was being sent when the daemon stopped comes back as a draft that says to look in Sent, because sending twice is worse than asking
 [2026-12-30 16:30] FIX: F102 what a removed account left in SQLite's write-ahead log: it is emptied after the delete
 [2026-12-30 16:55] PROGRESS: F102 engine done: colony-mail 22 tests, also against a real Dovecot; colony-exec 629; BATS 75 2/2 (new); clippy clean for the touched crates. The full workspace was not built here: ort's download host is blocked in this container, so CI has to. The app's Mail screen is next
+[2026-12-30 23:50] FIX: F102 BATS 75 on macOS: grep -r complains about the ADE socket in ~/.colony there, so the two leak checks use -s. Nothing had leaked
+[2026-12-30 23:50] COMPLETE: F102; the app's Mail screen works on a Mac against a fake mailbox, app tests 34, colony-mail 22, BATS 75 2/2 on macOS. Not tried on a real mail account, not deployed to the soak binaries
 [2026-12-30 23:55] FIX: F101 the reviewer looked claims up in what was filed but not in what the person later said with revise, so a fact given there would have failed as unsupported. It now gets every revision with the request. Found on the first run on a real model (Opus 5.5, plan only: 2 min, 367,043 tokens)

@@ -44,6 +44,16 @@ launch() {
   T -f "$WORK/tmux.conf" new-session -d -s v -x 160 -y 45 -c "$PROJ" \
     env -i HOME="$HOME_DIR" USER="${USER:-verify}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     TERM=xterm-256color LANG=en_US.UTF-8 "$BIN"
+  T pipe-pane -t v "cat >> '$WORK/raw'"
+}
+# Like wait_for, but over everything printed since launch: for a line the TUI wipes at once.
+wait_for_printed() {
+  local deadline=$((SECONDS + ${2:-15}))
+  while (( SECONDS < deadline )); do
+    grep -qF -- "$1" "$WORK/raw" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  return 1
 }
 pane() { T display-message -p -t v "#{$1}"; }
 
@@ -65,7 +75,7 @@ keys Enter;    wait_for "Keybindings: vim"          || fail "keybinding answer n
 wait_for "Skip (configure later)"                   || fail "LLM provider question never appeared"
 keys 4 Enter;  wait_for "Claude Code Integration"   || fail "plugin question never appeared"
 keys 2 Enter;  wait_for "Quick Tour?"               || fail "tour question never appeared"
-keys Enter;    wait_for "Colony Shell is ready."    || fail "wizard did not finish"
+keys Enter;    wait_for_printed "Colony Shell is ready." || fail "wizard did not finish"
 saw "Colony Shell is ready."
 [[ -f "$HOME_DIR/.colony/config.toml" ]] || fail "wizard did not write ~/.colony/config.toml"
 saw "~/.colony/config.toml written: $(grep -m1 keybindings "$HOME_DIR/.colony/config.toml")"
