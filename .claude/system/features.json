@@ -2063,6 +2063,20 @@
         "Started 2026-12-30: asked by the human",
         "Completed 2026-12-30: colony-exec lib 632, BATS 70+71+73+74 12/12, clippy clean. Not run on a real model and not deployed to the soak binaries"
       ]
+    },
+    {
+      "id": "F102",
+      "name": "Mail",
+      "description": "Crate colony-mail: IMAP in, SMTP out, a private copy in ~/.colony/mail and passwords in the keychain. The daemon serves it over the ADE socket as mail_ methods, through ade::Extension. Nothing of mail is ever in the event log, and no agent or model is given any. HTML is cleaned as it arrives. A letter can be taken back for ten seconds, and is never sent twice.",
+      "status": "in_progress",
+      "priority": 1,
+      "dependencies": [
+        "F086",
+        "F093"
+      ],
+      "notes": [
+        "Started 2026-12-30: asked by the human. Any IMAP account with a password; Microsoft needs OAuth and is not covered"
+      ]
     }
   ]
 }

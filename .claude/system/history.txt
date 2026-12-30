@@ -2401,3 +2401,9 @@
 [2026-12-30 16:40] DECISION: F101 what is written ends as files in the repository. Nothing is published or sent, and the merge question says so
 [2026-12-30 16:40] DECISION: F101 the daemon adds a scenario of its own to every plan for writing, which looks up each claim, so that it does not hang on the planner's memory
 [2026-12-30 16:52] COMPLETE: F101; colony-exec lib 632, colony-tuple 62, colony-agent 127, colony-events 12, BATS 70+71+73+74 12/12 (74_writing_factories new), clippy and fmt clean. The full workspace runs in CI. Not run on a real model, not deployed to the soak binaries
+[2026-12-30 16:25] START: F102 mail, asked by the human (F101 is taken by another branch)
+[2026-12-30 16:25] DECISION: F102 mail lives in its own crate and its own SQLite file and never in the event log, which is permanent and read by agents. colony-mail does not depend on colony-tuple, so it cannot write there. The app learns of changes from mail_wait, a request held until there is news, not from subscribe
+[2026-12-30 16:25] DECISION: F102 the daemon hands mail to ade::serve as an Extension, so colony-exec and the shell do not link the mail libraries
+[2026-12-30 16:25] DECISION: F102 a letter goes draft, queued, sending. One that was being sent when the daemon stopped comes back as a draft that says to look in Sent, because sending twice is worse than asking
+[2026-12-30 16:30] FIX: F102 what a removed account left in SQLite's write-ahead log: it is emptied after the delete
+[2026-12-30 16:55] PROGRESS: F102 engine done: colony-mail 22 tests, also against a real Dovecot; colony-exec 629; BATS 75 2/2 (new); clippy clean for the touched crates. The full workspace was not built here: ort's download host is blocked in this container, so CI has to. The app's Mail screen is next

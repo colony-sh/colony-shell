@@ -35,11 +35,15 @@
 //! | `save_project` | `{id?, name, goals, repos, agents}` | `{id}`; the whole project. What it takes in leaves any other project |
 //! | `remove_project` | `{id}` | `{seq}`; its directions end, and all else stays |
 //! | `watch`, `unwatch` | `{repo}` | `{}`; the scout looks through it every day, or no longer |
+//! | `mail_...` | | mail, when the daemon was given an [`Extension`] for it: see the `colony-mail` crate. Nothing of it is in the log, so no event tells of it |
 //! | `subscribe` | `{after?}` | `{subscribed: true}`, then `{"id", "event": {...}}` for every event after `after` (default: the newest), as it is appended, until the connection closes |
 //!
 //! A connection that subscribes sends nothing more; open another for requests.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use colony_tuple::{Address, EventLog};
@@ -55,8 +59,20 @@ use crate::viewport::{event_json, read_feed, resolve, Resolved};
 /// The version of the protocol above.
 pub const PROTOCOL: u32 = 1;
 
-/// Longest request line read.
-const LINE_MAX: usize = 64 * 1024;
+/// Longest request line read. A long letter with what it quotes must fit.
+const LINE_MAX: usize = 1024 * 1024;
+
+/// Methods served by something that keeps its own state and stays out of the log.
+pub trait Extension: Send + Sync {
+    /// What its methods' names start with.
+    fn prefix(&self) -> &'static str;
+    /// Answers one request.
+    fn handle<'a>(
+        &'a self,
+        method: &'a str,
+        params: &'a Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+}
 
 /// How often the scout looks through a repository watched from here.
 const DAY_SECS: u64 = 24 * 3600;
@@ -71,7 +87,11 @@ pub fn socket_path() -> PathBuf {
 
 /// Serve the socket at `path` until the task is dropped. `log_path` is the machine's log.
 /// The caller holds the daemon lock, so a socket file already there is stale.
-pub async fn serve(path: PathBuf, log_path: PathBuf) -> std::io::Result<()> {
+pub async fn serve(
+    path: PathBuf,
+    log_path: PathBuf,
+    extension: Option<Arc<dyn Extension>>,
+) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -88,16 +108,20 @@ pub async fn serve(path: PathBuf, log_path: PathBuf) -> std::io::Result<()> {
             tracing::warn!("ADE socket: refused a peer that is not uid {uid}");
             continue;
         }
-        let log_path = log_path.clone();
+        let (log_path, extension) = (log_path.clone(), extension.clone());
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, &log_path).await {
+            if let Err(e) = connection(stream, &log_path, extension.as_deref()).await {
                 tracing::debug!("ADE socket: connection ended: {e}");
             }
         });
     }
 }
 
-async fn connection(stream: UnixStream, log_path: &Path) -> std::io::Result<()> {
+async fn connection(
+    stream: UnixStream,
+    log_path: &Path,
+    extension: Option<&dyn Extension>,
+) -> std::io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read);
     let mut line = String::new();
@@ -138,6 +162,14 @@ async fn connection(stream: UnixStream, log_path: &Path) -> std::io::Result<()> 
                 request["params"]["after"].as_i64(),
             )
             .await;
+        }
+        if let Some(extension) = extension.filter(|e| method.starts_with(e.prefix())) {
+            let reply = match extension.handle(method, &request["params"]).await {
+                Ok(result) => json!({ "id": id, "result": result }),
+                Err(e) => json!({ "id": id, "error": e }),
+            };
+            send(&mut write, &reply).await?;
+            continue;
         }
         // SQLite calls block: off the async workers.
         let (path, method, params) = (

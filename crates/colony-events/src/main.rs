@@ -31,6 +31,7 @@
 #[allow(dead_code)]
 mod dashboard;
 mod handler;
+mod mail;
 mod proxy;
 
 use colony_exec::agents::{self, AgentState, Agents};
@@ -128,8 +129,12 @@ async fn main() {
             colony_exec::ade::socket_path(),
             colony_tuple::EventLog::default_path(),
         );
+        // A daemon whose mail cannot start still does everything else.
+        let mail = mail::start()
+            .map_err(|e| warn!("Mail not started: {e}"))
+            .ok();
         tokio::spawn(async move {
-            if let Err(e) = colony_exec::ade::serve(sock.clone(), db).await {
+            if let Err(e) = colony_exec::ade::serve(sock.clone(), db, mail).await {
                 warn!("ADE socket not served at {}: {e}", sock.display());
             }
         });
