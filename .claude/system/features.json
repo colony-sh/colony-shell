@@ -2051,6 +2051,34 @@
       ]
     },
     {
+      "id": "F101",
+      "name": "Marketing and content factories",
+      "description": "Two more factories on the factory line: content makes one finished piece of writing, marketing a campaign with every piece it needs. A filing says which (factory new --factory, ADE file's factory, the coordinator's stage); each has its own planner, writer and reviewer, so they run beside software work. Every plan for writing also has a scenario that looks up each claim, and the reviewer gets the request to look in. What is merged is files in the repository: nothing is published or sent. Software work is logged and prompted as before, except the coordinator's prompt.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-30: asked by the human",
+        "Completed 2026-12-30: colony-exec lib 632, BATS 70+71+73+74 12/12, clippy clean. Not run on a real model and not deployed to the soak binaries"
+      ]
+    },
+    {
+      "id": "F102",
+      "name": "Mail",
+      "description": "Crate colony-mail: IMAP in, SMTP out, a private copy in ~/.colony/mail and passwords in the keychain. The daemon serves it over the ADE socket as mail_ methods, through ade::Extension. Nothing of mail is ever in the event log, and no agent or model is given any. HTML is cleaned as it arrives. A letter can be taken back for ten seconds, and is never sent twice.",
+      "status": "in_progress",
+      "priority": 1,
+      "dependencies": [
+        "F086",
+        "F093"
+      ],
+      "notes": [
+        "Started 2026-12-30: asked by the human. Any IMAP account with a password; Microsoft needs OAuth and is not covered"
+      ]
+    },
+    {
       "id": "F103",
       "name": "TLA+ in the factory",
       "description": "The factory line has a TLA+ model, specs/factory, checked in CI together with the logs its end-to-end tests make. Every rule of a model must fail when the model is broken on purpose. Later steps: scenarios again when main has moved, a model in every software plan, built code checked against it, and a record of what models catch.",

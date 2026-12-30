@@ -27,7 +27,7 @@ const VALUE_MAX: i32 = 64 * 1024;
 const RESULT_MAX: usize = 256 * 1024;
 
 const TABLES: &str = "
-CREATE TABLE work(id INTEGER, title TEXT, repo TEXT, source TEXT, state TEXT,
+CREATE TABLE work(id INTEGER, title TEXT, repo TEXT, factory TEXT, source TEXT, state TEXT,
     filed_at INTEGER, ended_at INTEGER, fails INTEGER, project TEXT);
 CREATE TABLE steps(work INTEGER, repo TEXT, state TEXT, started_at INTEGER, seconds INTEGER, failed INTEGER,
     project TEXT);
@@ -91,11 +91,12 @@ pub(super) fn fill(
             .map(|s| s.at / 1000);
         let fails = item.history.iter().filter(|s| s.failed).count();
         tx.execute(
-            "INSERT INTO work VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO work VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 item.id,
                 item.filing.title,
                 repo,
+                item.filing.factory.name(),
                 item.filing.source,
                 state_name(item.state),
                 first / 1000,

@@ -2,7 +2,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::line::{builder_brief, read_plan, read_verdicts};
+use super::line::{builder_brief, read_plan, read_verdicts, station, with_claims};
 use super::*;
 use crate::agents::answer_ask;
 
@@ -284,6 +284,52 @@ fn the_builder_is_not_told_the_scenarios() {
     assert!(!include_str!("builder.md")
         .to_lowercase()
         .contains("scenario"));
+}
+
+#[test]
+fn each_factory_has_its_own_stations_and_software_is_logged_as_before() {
+    let (dir, log) = log();
+    let repo = repo(dir.path());
+    file(&log, "me", Filing::new(&repo, "t")).unwrap();
+    let marketing = Filing {
+        factory: "marketing".parse().unwrap(),
+        ..Filing::new(&repo, "t")
+    };
+    file(&log, "me", marketing).unwrap();
+    assert!("sales".parse::<Factory>().unwrap_err().contains("content"));
+
+    let filed = log.after(0, 10).unwrap();
+    assert!(filed[0].data.get("factory").is_none());
+    assert_eq!(filed[1].data["factory"], "marketing");
+    let work = Work::from_log(&log).unwrap();
+    let of = |id| work.get(id).unwrap().filing.factory;
+    assert_eq!((of(1), of(2)), (Factory::Software, Factory::Marketing));
+
+    let mut names = std::collections::HashSet::new();
+    for factory in Factory::ALL {
+        for state in [State::Plan, State::Build, State::Verify] {
+            assert!(names.insert(station(factory, state).unwrap().agent));
+        }
+        assert!(station(factory, State::Merge).is_none());
+    }
+    assert!(!include_str!("writer.md")
+        .to_lowercase()
+        .contains("scenario"));
+}
+
+#[test]
+fn a_plan_for_writing_always_has_its_claims_looked_up() {
+    let plan = Plan {
+        spec: "s".into(),
+        checks: vec!["c".into()],
+        scenarios: vec!["## One".into(), "## every claim holds\nnot really".into()],
+    };
+    assert_eq!(with_claims(Factory::Software, plan.clone()), plan);
+    // Planned again from what it was, it still has the one, in the daemon's words.
+    let once = with_claims(Factory::Content, plan);
+    assert_eq!(once.scenarios.len(), 2);
+    assert!(once.scenarios[1].contains("Look up each one"));
+    assert_eq!(with_claims(Factory::Content, once.clone()), once);
 }
 
 /// A patch as a station's container makes it.

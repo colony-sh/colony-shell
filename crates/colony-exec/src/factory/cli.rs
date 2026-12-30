@@ -13,10 +13,13 @@ use crate::builtins::BuiltinResult;
 use crate::heartbeat::parse_duration;
 
 const HELP: &str = "\
-factory new <title> [--brief <file>] [--in <dir>] [--base <branch>]
-                    [--image <image>] [--allow-host <host>]...
+factory new <title> [--factory software|marketing|content] [--brief <file>]
+                    [--in <dir>] [--base <branch>] [--image <image>]
+                    [--allow-host <host>]...
                           file work against the repository you are in. Its image and hosts
-                          are those of the last work filed there unless you name others
+                          are those of the last work filed there unless you name others.
+                          software changes code, marketing writes a campaign, content writes
+                          one piece; nothing is published or sent
 factory list              everything on the line
 factory show <n>          one piece of work: its question, its history, where to look
 factory start <n>         plan work the scout staged
@@ -76,6 +79,7 @@ fn cmd_new(log: &EventLog, args: &[String], actor: &str, cwd: &Path) -> Result<(
                 filing.brief = std::fs::read_to_string(cwd.join(value))
                     .map_err(|e| format!("--brief {value}: {e}"))?;
             }
+            "--factory" => filing.factory = value.parse()?,
             "--in" => filing.repo = cwd.join(value),
             "--base" => filing.base.clone_from(value),
             "--image" => filing.image.clone_from(value),
@@ -189,7 +193,10 @@ fn cmd_list(log: &EventLog) -> Result<(), String> {
         println!("Nothing on the line. File work with: factory new <title>");
         return Ok(());
     }
-    println!("{:>4}  {:<10}  {:<18}  TITLE", "N", "STATE", "WITH");
+    println!(
+        "{:>4}  {:<10}  {:<26}  {:<9}  TITLE",
+        "N", "STATE", "WITH", "FACTORY"
+    );
     for item in work.iter() {
         let with = match (item.open_ask(), &item.active) {
             (Some(_), _) => "you",
@@ -197,9 +204,10 @@ fn cmd_list(log: &EventLog) -> Result<(), String> {
             (None, None) => "-",
         };
         println!(
-            "{:>4}  {:<10}  {with:<18}  {}",
+            "{:>4}  {:<10}  {with:<26}  {:<9}  {}",
             item.id,
             item.state.to_string(),
+            item.filing.factory.name(),
             item.filing.title
         );
     }
