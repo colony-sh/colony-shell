@@ -2396,3 +2396,8 @@
 [2026-12-29 10:30] DECISION: F100 coordinator.md is unchanged: what the coordinator must know about projects is in its brief, only when there are any, so without projects every prompt is as it was
 [2026-12-29 10:30] DECISION: F100 a direction the coordinator proposes for a message written in a project is for that project unless the reply gives a repo or "project": null, decided by the daemon and shown in the action's words
 [2026-12-29 11:20] COMPLETE: F100; cargo test --workspace 2246 without colony-agent's test_auto_detect_fallback_to_ollama (it waits on a keychain prompt on this Mac), BATS 61+63-73 all ok, clippy, docs and fmt clean. Not deployed to the soak binaries
+[2026-12-30 23:32] START: F103 TLA+ in the factory (design approved by the human; F101 and F102 are taken by open pull requests)
+[2026-12-30 23:45] FIX: F103 the model found that after a step broke four times with a commit left on the branch, "revise" and "approve" sent the new plan to build, which took that commit for the new plan's work and never ran the builder. Approving a plan now records the leftover commit as the last known one
+[2026-12-30 23:45] FIX: F103 the model found that a daemon stopped between moving main and logging it did the merge again, and could send landed work back to build. recover() and merge() now look first whether main has the branch
+[2026-12-30 23:45] DECISION: F103 TLC 1.7.4, by checksum: the 1.8.0 release's file is replaced from time to time. A model has Break = "none"; Break = "<Rule>" must break that rule, or the rule says nothing
+[2026-12-30 23:45] DECISION: F103 the end-to-end factory tests run in CI on an image made from the job's own binaries, as root, and each test's log is checked against the model

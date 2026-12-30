@@ -118,3 +118,8 @@
 74. Git shell-outs (git branch, git status) are cached with 500ms TTL via parking_lot::Mutex
 75. Cache key is (cwd, timestamp) - invalidated on directory change or TTL expiry
 76. PromptComponent trait takes &self, so interior mutability required for caching
+
+## TLA+
+
+77. A change to what the factory line does changes specs/factory/Factory.tla in the same commit, and check-model.sh must pass
+78. A rule in a model must be able to fail: Break = "<Rule>" makes the model break it

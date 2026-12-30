@@ -2049,6 +2049,20 @@
         "Started 2026-12-29: design approved by the human",
         "Completed 2026-12-29: cargo test --workspace 2246, BATS 61+63-73 all ok, clippy clean. Not deployed to the soak binaries"
       ]
+    },
+    {
+      "id": "F103",
+      "name": "TLA+ in the factory",
+      "description": "The factory line has a TLA+ model, specs/factory, checked in CI together with the logs its end-to-end tests make. Every rule of a model must fail when the model is broken on purpose. Later steps: scenarios again when main has moved, a model in every software plan, built code checked against it, and a record of what models catch.",
+      "status": "in_progress",
+      "priority": 1,
+      "dependencies": [
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-30: design approved by the human, one pull request per step",
+        "Step 1 done 2026-12-30: the line's model, the CI checks and the two faults the model found"
+      ]
     }
   ]
 }
