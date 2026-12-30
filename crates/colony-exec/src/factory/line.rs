@@ -907,8 +907,7 @@ fn verify(log: &EventLog, item: &Item) -> Result<Next, String> {
     );
     // The spec's facts are the planner's word. The request is yours.
     if item.filing.factory.writes() {
-        let request = format!("{}\n{}", item.filing.title, item.filing.brief);
-        brief.push_str(&format!("\n# The request\n\n{}\n", request.trim()));
+        brief.push_str(&format!("\n# The request\n\n{}\n", request(item)));
     }
     brief.push_str("\n# Scenarios\n");
     for (n, scenario) in (1..).zip(&plan.scenarios) {
@@ -960,6 +959,17 @@ fn verify(log: &EventLog, item: &Item) -> Result<Next, String> {
         note: Some(note),
         ..Next::on(State::MergeGate, format!("all {total} scenarios passed"))
     })
+}
+
+/// All you said about the work: what you filed, then each change you asked for.
+pub(super) fn request(item: &Item) -> String {
+    let mut out = format!("{}\n{}", item.filing.title, item.filing.brief);
+    for change in &item.revisions {
+        out.push_str(&format!(
+            "\n\nLater, they asked for this change:\n\n{change}"
+        ));
+    }
+    out.trim().to_string()
 }
 
 /// The verifier's verdict on each of `count` scenarios: whether it passed, and what it saw.

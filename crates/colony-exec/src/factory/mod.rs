@@ -270,6 +270,8 @@ pub struct Item {
     pub plan: Option<Plan>,
     /// What the last failure or your last `revise` said.
     pub feedback: String,
+    /// Every change you asked for, oldest first. What you say there is yours to claim.
+    pub(crate) revisions: Vec<String>,
     /// The branch's last commit the line knows of.
     pub commit: Option<String>,
     /// What the gate shows you.
@@ -373,6 +375,7 @@ impl Work {
                 active: None,
                 plan: None,
                 feedback: String::new(),
+                revisions: Vec::new(),
                 commit: None,
                 note: String::new(),
                 fails: 0,
@@ -470,6 +473,8 @@ impl Item {
             State::Staged | State::PlanGate | State::MergeGate | State::Stuck
         );
         if answered {
+            // Only your `revise` leaves a gate with words.
+            self.revisions.extend(m.feedback.clone());
             self.fails = 0;
         } else if m.failed {
             self.fails += 1;
