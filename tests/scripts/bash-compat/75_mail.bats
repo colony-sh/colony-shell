@@ -47,9 +47,9 @@ ade() { python3 -I "$BATS_TEST_DIRNAME/ade_client.py" "$SOCK" "{\"id\": 1, \"met
     [[ "$output" == *"xyzzy at noon"* ]]
     # The copy has it. Nothing else under ~/.colony does, whoever wrote it.
     grep -rq xyzzy "$HOME/.colony/mail"
-    run grep -rlE 'xyzzy|plugh|ann@example.com|Lunch' "$HOME/.colony" --exclude-dir=mail
+    run grep -rslE 'xyzzy|plugh|ann@example.com|Lunch' "$HOME/.colony" --exclude-dir=mail
     [ -z "$output" ]
-    run grep -rl plugh "$HOME/.colony"
+    run grep -rsl plugh "$HOME/.colony"
     [ -z "$output" ]
     run ls -ld "$HOME/.colony/mail"
     [[ "$output" == drwx------* ]]
