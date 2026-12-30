@@ -8,8 +8,8 @@ use colony_tuple::{Address, EventLog, Scope};
 use serde_json::json;
 
 use super::{
-    chat, scout, tree_of, Export, Filing, Item, Move, Plan, State, Work, APPROVE, DROP, FAILS_MAX,
-    MERGE, PLAN_RECORDED, RETRY, REVISE, START, WORK_MOVED, WORK_RELEASED, WORK_STARTED,
+    chat, scout, tree_of, Export, Factory, Filing, Item, Move, Plan, State, Work, APPROVE, DROP,
+    FAILS_MAX, MERGE, PLAN_RECORDED, RETRY, REVISE, START, WORK_MOVED, WORK_RELEASED, WORK_STARTED,
 };
 use crate::agents::{
     AgentSpec, AgentState, Agents, Ask, Report, ReportStatus, AGENT_CREATED, DIFF_RECORDED,
@@ -67,6 +67,42 @@ const VERIFIER: Station = Station {
     max_tool_calls: 100,
     token_budget: 1_000_000,
 };
+const CONTENT_PLANNER: Station = Station {
+    agent: "factory-content-planner",
+    does: "Turns a request into a plan for one piece of writing.",
+    system: include_str!("content_planner.md"),
+    ..PLANNER
+};
+const CONTENT_WRITER: Station = Station {
+    agent: "factory-content-writer",
+    does: "Writes the piece the plan asks for.",
+    system: include_str!("writer.md"),
+    ..BUILDER
+};
+const CONTENT_REVIEWER: Station = Station {
+    agent: "factory-content-reviewer",
+    does: "Reads the piece as its readers would, and looks up its claims.",
+    system: include_str!("reviewer.md"),
+    ..VERIFIER
+};
+const MARKETING_PLANNER: Station = Station {
+    agent: "factory-marketing-planner",
+    does: "Turns a request into a campaign: its audience, message, pieces and calendar.",
+    system: include_str!("marketing_planner.md"),
+    ..PLANNER
+};
+const MARKETING_WRITER: Station = Station {
+    agent: "factory-marketing-writer",
+    does: "Writes every piece of the campaign.",
+    system: include_str!("writer.md"),
+    ..BUILDER
+};
+const MARKETING_REVIEWER: Station = Station {
+    agent: "factory-marketing-reviewer",
+    does: "Reads the campaign as its audience would, and looks up its claims.",
+    system: include_str!("reviewer.md"),
+    ..VERIFIER
+};
 pub(super) const SCOUT: Station = Station {
     agent: "factory-scout",
     does: "Finds work in issues, failing CI and TODOs, and stages it.",
@@ -86,14 +122,29 @@ pub(super) const COORDINATOR: Station = Station {
 /// Most tokens one station uses in a day.
 const DAILY_TOKENS: u64 = 10_000_000;
 
-/// The station a state needs. `None`: the daemon does it.
-fn station(state: State) -> Option<&'static Station> {
+/// The scenario every plan for writing has, whatever its planner thought of.
+const CLAIMS: &str = "## Every claim holds\nList each fact, figure, name, quote and promise in \
+    the new text. Look up each one in the request or in the project. All of them are there, and \
+    none says more than its source does.";
+
+/// The station a factory's state needs. `None`: the daemon does it.
+pub(super) fn station(factory: Factory, state: State) -> Option<&'static Station> {
+    let (planner, builder, verifier) = match factory {
+        Factory::Software => (&PLANNER, &BUILDER, &VERIFIER),
+        Factory::Marketing => (&MARKETING_PLANNER, &MARKETING_WRITER, &MARKETING_REVIEWER),
+        Factory::Content => (&CONTENT_PLANNER, &CONTENT_WRITER, &CONTENT_REVIEWER),
+    };
     match state {
-        State::Plan => Some(&PLANNER),
-        State::Build => Some(&BUILDER),
-        State::Verify => Some(&VERIFIER),
+        State::Plan => Some(planner),
+        State::Build => Some(builder),
+        State::Verify => Some(verifier),
         _ => None,
     }
+}
+
+/// The station an item is at.
+fn station_of(item: &Item) -> Result<&'static Station, String> {
+    station(item.filing.factory, item.state).ok_or_else(|| format!("no station at {}", item.state))
 }
 
 /// Runs the line inside the daemon: every state's work, one piece at a time per station.
@@ -254,7 +305,7 @@ fn start(
     running: &mut Running,
     item: &Item,
 ) -> Result<(), String> {
-    let station = station(item.state);
+    let station = station(item.filing.factory, item.state);
     let who = station.map_or(DAEMON, |s| s.agent);
     let free = match station {
         Some(station) => ready(log, agents, running, station)?,
@@ -474,7 +525,11 @@ fn ask(log: &EventLog, item: &Item) -> Result<(), String> {
             item,
             "Plan ready",
             plan.as_ref().map(Plan::render).unwrap_or_default(),
-            "Build this plan?",
+            if filing.factory.writes() {
+                "Write this plan?"
+            } else {
+                "Build this plan?"
+            },
             &[APPROVE, REVISE, DROP],
         ),
         State::MergeGate => post(
@@ -482,7 +537,15 @@ fn ask(log: &EventLog, item: &Item) -> Result<(), String> {
             item,
             "Ready to merge",
             item.note.clone(),
-            &format!("Merge it into {}?", filing.base),
+            &format!(
+                "Merge it into {}?{}",
+                filing.base,
+                if filing.factory.writes() {
+                    " Nothing is published or sent."
+                } else {
+                    ""
+                }
+            ),
             &[MERGE, REVISE, DROP],
         ),
         _ => {
@@ -615,9 +678,17 @@ fn plan(log: &EventLog, item: &Item) -> Result<Next, String> {
         ".factory/checks",
         ".factory/scenarios.md",
     ];
-    let done = job(log, &item.filing, &PLANNER, &dir, brief, &files, false)?;
+    let done = job(
+        log,
+        &item.filing,
+        station_of(item)?,
+        &dir,
+        brief,
+        &files,
+        false,
+    )?;
     let plan = match read_plan(&done.files) {
-        Ok(plan) => plan,
+        Ok(plan) => with_claims(item.filing.factory, plan),
         // The planner made a mistake it can mend, so it is told.
         Err(why) => {
             let told = format!("{}\n\nYour last plan was not usable: {why}.", item.feedback);
@@ -644,6 +715,16 @@ fn plan(log: &EventLog, item: &Item) -> Result<Next, String> {
             plan.scenarios.len()
         ),
     ))
+}
+
+/// A plan for writing, with [`CLAIMS`] last, once.
+pub(super) fn with_claims(factory: Factory, mut plan: Plan) -> Plan {
+    if factory.writes() {
+        let title = |s: &str| s.lines().next().map(str::to_lowercase);
+        plan.scenarios.retain(|s| title(s) != title(CLAIMS));
+        plan.scenarios.push(CLAIMS.to_string());
+    }
+    plan
 }
 
 /// The plan in the planner's three files.
@@ -708,7 +789,7 @@ fn build(log: &EventLog, item: &Item) -> Result<Next, String> {
         let done = job(
             log,
             &item.filing,
-            &BUILDER,
+            station_of(item)?,
             &dir,
             builder_brief(item, plan),
             &[],
@@ -740,7 +821,14 @@ fn build(log: &EventLog, item: &Item) -> Result<Next, String> {
     Ok(match failed_checks(item, plan, &tree, &head)? {
         None => Next {
             commit: Some(head),
-            ..Next::on(State::Verify, "built, and every check passed")
+            ..Next::on(
+                State::Verify,
+                if item.filing.factory.writes() {
+                    "written, and every check passed"
+                } else {
+                    "built, and every check passed"
+                },
+            )
         },
         Some((why, feedback)) => Next::rebuild(why, feedback, Some(head)),
     })
@@ -812,20 +900,41 @@ fn verify(log: &EventLog, item: &Item) -> Result<Next, String> {
     tree.open(&item.filing.base, true)?;
     let dir = Export::of(item, &tree.dir, commit)?;
     let mut brief = format!(
-        "# {}\n\n{}\n\n{}\n\n# Scenarios\n",
+        "# {}\n\n{}\n\n{}\n",
         item.filing.title,
         plan.spec,
         hosts(&item.filing)
     );
+    // The spec's facts are the planner's word. The request is yours.
+    if item.filing.factory.writes() {
+        let request = format!("{}\n{}", item.filing.title, item.filing.brief);
+        brief.push_str(&format!("\n# The request\n\n{}\n", request.trim()));
+    }
+    brief.push_str("\n# Scenarios\n");
     for (n, scenario) in (1..).zip(&plan.scenarios) {
         brief.push_str(&format!("\nSCENARIO {n}\n\n{scenario}\n"));
     }
-    let done = job(log, &item.filing, &VERIFIER, &dir, brief, &[], false)?;
+    let done = job(
+        log,
+        &item.filing,
+        station_of(item)?,
+        &dir,
+        brief,
+        &[],
+        false,
+    )?;
     let verdicts = read_verdicts(&done.text, plan.scenarios.len())?;
     let failed: Vec<_> = verdicts.iter().filter(|(pass, _)| !pass).collect();
     let total = verdicts.len();
     if !failed.is_empty() {
-        let mut feedback = "Someone used the build and this went wrong:\n".to_string();
+        let mut feedback = format!(
+            "Someone {} and this went wrong:\n",
+            if item.filing.factory.writes() {
+                "read it"
+            } else {
+                "used the build"
+            }
+        );
         for (_, saw) in &failed {
             feedback.push_str(&format!("\n- {saw}"));
         }

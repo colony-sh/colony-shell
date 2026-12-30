@@ -2396,6 +2396,11 @@
 [2026-12-29 10:30] DECISION: F100 coordinator.md is unchanged: what the coordinator must know about projects is in its brief, only when there are any, so without projects every prompt is as it was
 [2026-12-29 10:30] DECISION: F100 a direction the coordinator proposes for a message written in a project is for that project unless the reply gives a repo or "project": null, decided by the daemon and shown in the action's words
 [2026-12-29 11:20] COMPLETE: F100; cargo test --workspace 2246 without colony-agent's test_auto_detect_fallback_to_ollama (it waits on a keychain prompt on this Mac), BATS 61+63-73 all ok, clippy, docs and fmt clean. Not deployed to the soak binaries
+[2026-12-30 16:40] START: F101 marketing and content factories, asked by the human
+[2026-12-30 16:40] DECISION: F101 a factory is a field of the filing, not a second line: same states, gates and answers, other agents at the stations. Software is left out of the event, so older logs and events read the same
+[2026-12-30 16:40] DECISION: F101 what is written ends as files in the repository. Nothing is published or sent, and the merge question says so
+[2026-12-30 16:40] DECISION: F101 the daemon adds a scenario of its own to every plan for writing, which looks up each claim, so that it does not hang on the planner's memory
+[2026-12-30 16:52] COMPLETE: F101; colony-exec lib 632, colony-tuple 62, colony-agent 127, colony-events 12, BATS 70+71+73+74 12/12 (74_writing_factories new), clippy and fmt clean. The full workspace runs in CI. Not run on a real model, not deployed to the soak binaries
 [2026-12-30 16:25] START: F102 mail, asked by the human (F101 is taken by another branch)
 [2026-12-30 16:25] DECISION: F102 mail lives in its own crate and its own SQLite file and never in the event log, which is permanent and read by agents. colony-mail does not depend on colony-tuple, so it cannot write there. The app learns of changes from mail_wait, a request held until there is news, not from subscribe
 [2026-12-30 16:25] DECISION: F102 the daemon hands mail to ade::serve as an Extension, so colony-exec and the shell do not link the mail libraries

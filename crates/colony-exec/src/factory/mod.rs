@@ -14,6 +14,10 @@
 //! You can also tell the coordinator what you want, in words ([`chat`]), and group repositories
 //! and agents into projects with goals of their own ([`projects`]).
 //!
+//! There are three factories on the one line ([`Factory`]): software, marketing and content.
+//! They differ in the agents at the stations. The last two write text, which ends merged like
+//! any other change: nothing here publishes or sends it.
+//!
 //! What the line does not take an agent's word for:
 //!
 //! - A station works on a copy in its container. What it changed comes back as a patch, which
@@ -108,6 +112,51 @@ impl std::fmt::Display for State {
     }
 }
 
+/// What kind of work it is, which decides who works on it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Factory {
+    /// A change to a project's code.
+    #[default]
+    Software,
+    /// A campaign: its plan, and every piece of writing it needs.
+    Marketing,
+    /// One finished piece of writing.
+    Content,
+}
+
+impl Factory {
+    pub const ALL: [Self; 3] = [Self::Software, Self::Marketing, Self::Content];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Software => "software",
+            Self::Marketing => "marketing",
+            Self::Content => "content",
+        }
+    }
+
+    /// Whether what it makes is text for people to read.
+    fn writes(self) -> bool {
+        self != Self::Software
+    }
+
+    // By reference, as serde calls it.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_software(&self) -> bool {
+        *self == Self::Software
+    }
+}
+
+impl std::str::FromStr for Factory {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        let known = Self::ALL.into_iter().find(|f| f.name() == s);
+        known.ok_or_else(|| format!("no factory '{s}' (use software, marketing or content)"))
+    }
+}
+
 /// What you filed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Filing {
@@ -129,6 +178,9 @@ pub struct Filing {
     /// `None`: you filed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Which factory makes it. Software is left out of the log, as it was before the others.
+    #[serde(default, skip_serializing_if = "Factory::is_software")]
+    pub factory: Factory,
 }
 
 impl Filing {
@@ -141,6 +193,7 @@ impl Filing {
             image: String::new(),
             grants: Vec::new(),
             source: None,
+            factory: Factory::default(),
         }
     }
 }
@@ -570,6 +623,7 @@ impl Item {
             "repo": self.filing.repo,
             "base": self.filing.base,
             "source": self.filing.source,
+            "factory": self.filing.factory,
             "branch": self.branch(),
             "state": self.state,
             "active": self.active,
