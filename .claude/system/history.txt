@@ -2400,3 +2400,4 @@
 [2026-12-30 16:40] DECISION: F101 a factory is a field of the filing, not a second line: same states, gates and answers, other agents at the stations. Software is left out of the event, so older logs and events read the same
 [2026-12-30 16:40] DECISION: F101 what is written ends as files in the repository. Nothing is published or sent, and the merge question says so
 [2026-12-30 16:40] DECISION: F101 the daemon adds a scenario of its own to every plan for writing, which looks up each claim, so that it does not hang on the planner's memory
+[2026-12-30 16:52] COMPLETE: F101; colony-exec lib 632, colony-tuple 62, colony-agent 127, colony-events 12, BATS 70+71+73+74 12/12 (74_writing_factories new), clippy and fmt clean. The full workspace runs in CI. Not run on a real model, not deployed to the soak binaries
