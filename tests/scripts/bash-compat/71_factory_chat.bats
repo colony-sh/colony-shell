@@ -140,7 +140,7 @@ PY
     rm -f "$work/ollama/served"
     "$COLONY" -c 'on --daemon start' >/dev/null 2>&1
     for _ in $(seq 300); do
-        ade '{"id": 1, "method": "chat"}' > "$work/chat.json" 2>/dev/null
+        ade '{"id": 1, "method": "chat"}' > "$work/chat.json" 2>/dev/null || true
         grep -q '"thinking":false' "$work/chat.json" && break
         sleep 0.1
     done
