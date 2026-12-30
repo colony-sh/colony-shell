@@ -2049,6 +2049,20 @@
         "Started 2026-12-29: design approved by the human",
         "Completed 2026-12-29: cargo test --workspace 2246, BATS 61+63-73 all ok, clippy clean. Not deployed to the soak binaries"
       ]
+    },
+    {
+      "id": "F101",
+      "name": "Marketing and content factories",
+      "description": "Two more factories on the factory line: content makes one finished piece of writing, marketing a campaign with every piece it needs. A filing says which (factory new --factory, ADE file's factory, the coordinator's stage); each has its own planner, writer and reviewer, so they run beside software work. Every plan for writing also has a scenario that looks up each claim, and the reviewer gets the request to look in. What is merged is files in the repository: nothing is published or sent. Software work is logged and prompted as before, except the coordinator's prompt.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-30: asked by the human",
+        "Completed 2026-12-30: colony-exec lib 632, BATS 70+71+73+74 12/12, clippy clean. Not run on a real model and not deployed to the soak binaries"
+      ]
     }
   ]
 }
