@@ -801,6 +801,7 @@ async fn handle_agent_builtin(line: &str, agent: &mut Option<Agent>) {
             println!("  Messages:    {}", msg_count);
             println!("  Context:     {:.0}% utilized", util * 100.0);
             println!("  Tokens in:   {}", stats.total_input_tokens);
+            println!("  From cache:  {}", stats.total_cached_tokens);
             println!("  Tokens out:  {}", stats.total_output_tokens);
             println!("  Requests:    {}", stats.request_count);
             if let Some(conv_id) = agent.conversation_id() {

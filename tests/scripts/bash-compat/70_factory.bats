@@ -82,12 +82,13 @@ at() {
 }
 
 # The model's replies: each argument pair is a command for the shell tool, then what it says.
+# FAIL in place of that is an error, which stops the run.
 script() {
     python3 -I -c 'import json, sys
 a = sys.argv[1:]
 out = []
 for cmd, said in zip(a[::2], a[1::2]):
-    out += [{"tool_calls": [{"name": "shell", "arguments": {"command": cmd}}]}, said]
+    out += [{"tool_calls": [{"name": "shell", "arguments": {"command": cmd}}]}, {"fail": True} if said == "FAIL" else said]
 print(json.dumps(out))' "$@" > "$work/ollama/script"
 }
 
@@ -164,6 +165,27 @@ for line in open(sys.argv[1]):
         assert "SEALED-STEPS" in line
 assert seen == {"planner": 2, "builder": 4, "verifier": 4}, seen
 PY
+}
+
+@test "what a stopped builder did is kept, and the next one goes on from it" {
+    script "$PLAN" 'HEADLINE: p' \
+        'echo half > half.txt' FAIL \
+        'cat half.txt; echo "echo hello \$*" > greet.sh' FAIL \
+        'true' 'HEADLINE: it was done' \
+        'true' "$PASSED"
+    "$COLONY" -c 'factory new Greet by name'
+    at plan_gate
+    "$COLONY" -c 'factory approve 1'
+    at merge_gate
+    run q "SELECT json_extract(data, '$.from') || ' ' || json_extract(data, '$.to') || ' ' || coalesce(json_extract(data, '$.failed'), 0) FROM events WHERE kind = 'WorkMoved' ORDER BY seq"
+    [ "${lines[2]}" = "build build 1" ]
+    [ "${lines[3]}" = "build build 1" ]
+    [ "${lines[4]}" = "build verify 0" ]
+    # The second builder found the first one's file and was told why it is there.
+    run q "SELECT data FROM events WHERE kind = 'OutputRecorded' AND subject LIKE '%builder/run/2/%'"
+    [[ "$output" == *half* ]]
+    [ "$(grep -c 'Do not start over' "$work/ollama/requests.jsonl")" -ge 2 ]
+    [ "$(git show "$(git branch --format='%(refname:short)' | grep -v '^main$')":half.txt)" = half ]
 }
 
 @test "a daemon killed mid-build picks the work up again" {

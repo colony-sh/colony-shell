@@ -2,7 +2,10 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::line::{builder_brief, read_plan, read_verdicts, request, station, with_claims};
+use super::line::{
+    before_the_cut, builder_brief, read_plan, read_verdicts, request, station, with_claims,
+    CUT_SHORT,
+};
 use super::*;
 use crate::agents::answer_ask;
 
@@ -284,6 +287,15 @@ fn the_builder_is_not_told_the_scenarios() {
     assert!(!include_str!("builder.md")
         .to_lowercase()
         .contains("scenario"));
+}
+
+#[test]
+fn what_was_to_mend_survives_builders_that_were_stopped() {
+    let once = format!("{CUT_SHORT}\n\n{}", before_the_cut("it said Ann"));
+    let twice = format!("{CUT_SHORT}\n\n{}", before_the_cut(&once));
+    assert_eq!(once, twice, "it is said once");
+    assert_eq!(before_the_cut(&twice), "it said Ann");
+    assert_eq!(before_the_cut(CUT_SHORT), "");
 }
 
 #[test]

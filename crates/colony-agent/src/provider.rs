@@ -143,6 +143,9 @@ pub enum StreamEvent {
     /// A finished block of reasoning, to send back with the tool results
     Thinking(ContentBlock),
 
+    /// What the request has used so far, as the provider counts it; the last one counts
+    Usage(crate::token_accounting::RequestUsage),
+
     /// Stream completed
     Done,
 

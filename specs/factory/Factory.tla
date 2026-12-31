@@ -91,6 +91,11 @@ BuilderEnds(i) ==
              /\ \E m \in {FALSE, marks[i]} : Set(marks, i, m)
              /\ Set(known, i, FALSE) /\ Set(chk, i, FALSE) /\ Set(scn, i, FALSE)
              /\ UNCHANGED log
+          \/ /\ Fail(i, "build")      \* stopped, at its token limit say: what it did is kept
+             /\ Set(has, i, TRUE) /\ Set(for, i, ok[i])
+             /\ Set(at, i, IF has[i] THEN at[i] ELSE base)
+             /\ \E m \in {FALSE, marks[i]} : Set(marks, i, m)
+             /\ Set(known, i, TRUE) /\ Set(chk, i, FALSE) /\ Set(scn, i, FALSE)
           \/ Fail(i, "build") /\ UNCHANGED tree
 BuildChecked(i) ==
   /\ On(i, "build", "built") /\ Rest /\ Set(known, i, TRUE)
