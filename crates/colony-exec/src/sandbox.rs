@@ -62,6 +62,23 @@ const END: &str = "\\ncolony-end:";
 /// Longest one check may run, in seconds.
 const CHECK_SECS: u64 = 900;
 
+/// Least and most memory a container may be given, in MiB.
+const MEMORY_MIB: std::ops::RangeInclusive<u64> = 256..=65_536;
+
+/// Refuse a memory size that is not one, such as `3g` or `800m`, or is out of bounds.
+pub fn check_memory(size: &str) -> Result<(), String> {
+    let mib = [("g", 1024), ("m", 1)].iter().find_map(|(unit, mib)| {
+        let n = size.strip_suffix(unit)?;
+        let digits = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| n.parse::<u64>().ok()?.checked_mul(*mib))?
+    });
+    if mib.is_some_and(|m| MEMORY_MIB.contains(&m)) {
+        Ok(())
+    } else {
+        Err(format!("bad memory size '{size}' (use 256m to 64g)"))
+    }
+}
+
 /// The podman command: `COLONY_PODMAN`, else `podman` on PATH.
 pub fn podman() -> Command {
     Command::new(std::env::var("COLONY_PODMAN").unwrap_or_else(|_| "podman".to_string()))
@@ -144,13 +161,28 @@ impl Sandbox {
         workdir: &Path,
         grants: &[String],
     ) -> Result<Self, String> {
+        Self::start_with(agent, run, image, workdir, grants, "")
+    }
+
+    /// [`Sandbox::start`], with up to `memory` for the run's container ([`check_memory`]), or
+    /// the usual when that is empty.
+    pub fn start_with(
+        agent: &str,
+        run: u64,
+        image: &str,
+        workdir: &Path,
+        grants: &[String],
+        memory: &str,
+    ) -> Result<Self, String> {
         ensure_machine()?;
         let mut sandbox = Self::named(agent, run);
         sandbox.remove();
-        sandbox.skipped = sandbox.create(image, workdir, grants).map_err(|e| {
-            sandbox.remove();
-            e
-        })?;
+        sandbox.skipped = sandbox
+            .create(image, workdir, grants, memory)
+            .map_err(|e| {
+                sandbox.remove();
+                e
+            })?;
         Ok(sandbox)
     }
 
@@ -168,6 +200,7 @@ impl Sandbox {
         image: &str,
         workdir: &Path,
         grants: &[String],
+        memory: &str,
     ) -> Result<Vec<String>, String> {
         let base = self.staging();
         let mut skipped = Vec::new();
@@ -206,6 +239,10 @@ impl Sandbox {
         .args(HARDENING)
         .arg("-v")
         .arg(format!("{}:/base:ro", base.display()));
+        if !memory.is_empty() {
+            // The last one counts.
+            cmd.arg(format!("--memory={memory}"));
+        }
         for var in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
             cmd.arg("-e").arg(format!("{var}={proxy_url}"));
         }
@@ -543,6 +580,19 @@ pub fn check_grant(grant: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memory_size_is_a_whole_number_of_megabytes_or_gigabytes() {
+        for good in ["256m", "1g", "64g"] {
+            assert_eq!(check_memory(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "", "g", "3", "3G", "3 g", "+3g", "1.5g", "255m", "65g", "0g",
+        ] {
+            assert!(check_memory(bad).is_err(), "{bad}");
+        }
+        assert!(check_memory(&format!("{}g", u64::MAX)).is_err());
+    }
 
     #[test]
     fn staged_files_are_open_to_the_container_and_closed_to_other_users() {

@@ -119,6 +119,8 @@ pub struct Job {
     pub image: String,
     /// The hosts it may reach.
     pub grants: Vec<String>,
+    /// The most memory it may use, as `3g`. Empty: what a run has unless told otherwise.
+    pub memory: String,
     /// The system prompt.
     pub system: String,
     /// What to do, sent as the first message.
@@ -766,12 +768,15 @@ mod agent_beat {
         first_output: u64,
         /// It is a job: its container keeps a baseline, and it cannot ask.
         job: bool,
+        /// The most memory its container may use. Empty: the usual.
+        memory: String,
     }
 
     impl Beat {
         /// Make this beat a job's: the job's directory, image and hosts, the agent's limits.
         pub(super) fn take_job(&mut self, job: &Job) -> HeartbeatConfig {
             self.job = true;
+            self.memory.clone_from(&job.memory);
             self.spec.workdir.clone_from(&job.dir);
             self.spec.image = Some(job.image.clone());
             self.spec.grants.clone_from(&job.grants);
@@ -929,6 +934,7 @@ mod agent_beat {
             fired,
             first_output: 1,
             job: false,
+            memory: String::new(),
         })
     }
 
@@ -1057,6 +1063,7 @@ mod agent_beat {
                 fired: changed,
                 first_output: outputs + 1,
                 job: false,
+                memory: String::new(),
             },
             answers: answers.iter().map(|a| a.map(|a| a.text.clone())).collect(),
             report,
@@ -1074,12 +1081,13 @@ mod agent_beat {
         let Some(image) = &beat.spec.image else {
             return Ok(None);
         };
-        let sandbox = Sandbox::start(
+        let sandbox = Sandbox::start_with(
             &beat.name,
             beat.run,
             image,
             &beat.spec.workdir,
             &beat.spec.grants,
+            &beat.memory,
         )
         .and_then(|sandbox| {
             if beat.job {

@@ -12,6 +12,7 @@
 
 mod check;
 mod cli;
+mod embed;
 mod manifest;
 mod pack;
 mod sign;
@@ -19,10 +20,11 @@ mod sign;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub use check::Checked;
+pub use check::{is_copy, Checked};
 pub use cli::run;
+pub use embed::{embed, Embed};
 pub use manifest::{Lock, Manifest, LOCK, MANIFEST, SIGNATURE};
-pub use pack::{pack, Packed, Source};
+pub use pack::{pack, pack_list, Packed, Source};
 pub use sign::sign;
 
 /// What can go wrong.

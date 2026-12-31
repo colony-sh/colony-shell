@@ -318,7 +318,7 @@ jobs:
       - name: Run the line
         run: |
           sudo env "PATH=$PATH" HOME=/root "COLONY_BIN=$PWD/target/release/colony" \
-            "TLA_JAR=$RUNNER_TEMP/tla2tools.jar" bats tests/scripts/bash-compat/{70_factory,71_factory_chat,73_projects,74_writing_factories}.bats
+            "TLA_JAR=$RUNNER_TEMP/tla2tools.jar" bats tests/scripts/bash-compat/{70_factory,71_factory_chat,73_projects,74_writing_factories,77_graft_change}.bats
 
   audit:
     name: Spec Adherence Audit

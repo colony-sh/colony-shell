@@ -17,13 +17,14 @@ VARIABLES
   pc,                       \* how far the running step is; lost in a crash
   plan, ok,                 \* the plan's version, and the one you approved
   has, for, at, marks,      \* the branch: any commit, plan it was built for, base in it, conflict markers
+  core,                     \* it changes a protected part of a copy (guard.rs); a project that is no copy has none
   known,                    \* the log knows the branch's last commit
   chk, scn,                 \* checks, scenarios passed on exactly that commit
   yes, landed,              \* you said merge; it is in base
   runs,                     \* agent runs since you last answered
   base, crashes
 log  == <<st, then, fails, active>>
-tree == <<has, for, at, marks, known, chk, scn>>
+tree == <<has, for, at, marks, core, known, chk, scn>>
 vars == <<log, pc, plan, ok, tree, yes, landed, runs, base, crashes>>
 
 All(v) == [i \in Items |-> v]
@@ -31,7 +32,7 @@ Init ==
   /\ st \in [Items -> {"staged", "plan"}]
   /\ then = All("plan") /\ fails = All(0) /\ active = All(FALSE) /\ pc = All("idle")
   /\ plan = All(0) /\ ok = All(0)
-  /\ has = All(FALSE) /\ for = All(0) /\ at = All(0) /\ marks = All(FALSE)
+  /\ has = All(FALSE) /\ for = All(0) /\ at = All(0) /\ marks = All(FALSE) /\ core = All(FALSE)
   /\ known = All(FALSE) /\ chk = All(FALSE) /\ scn = All(FALSE)
   /\ yes = All(FALSE) /\ landed = All(FALSE) /\ runs = All(0)
   /\ base = 0 /\ crashes = 0
@@ -48,7 +49,7 @@ Fail(i, to) ==
   /\ Set(fails, i, fails[i] + 1) /\ Set(active, i, FALSE) /\ Set(pc, i, "idle")
 Answer(i, to) ==
   /\ Set(st, i, to) /\ Set(then, i, to) /\ Set(fails, i, 0) /\ Set(runs, i, 0)
-  /\ UNCHANGED <<active, pc, base, crashes, has, for, at, marks, chk, scn, landed, plan>>
+  /\ UNCHANGED <<active, pc, base, crashes, has, for, at, marks, core, chk, scn, landed, plan>>
 
 (* ---- you ---- *)
 Start(i)   == st[i] = "staged" /\ Answer(i, "plan") /\ UNCHANGED <<ok, yes, known>>
@@ -89,18 +90,19 @@ BuilderEnds(i) ==
      ELSE \/ /\ Set(pc, i, "built") /\ Set(has, i, TRUE) /\ Set(for, i, ok[i])
              /\ Set(at, i, IF has[i] THEN at[i] ELSE base)
              /\ \E m \in {FALSE, marks[i]} : Set(marks, i, m)
+             /\ Set(core, i, FALSE)           \* or the guard refuses it, which is a Fail
              /\ Set(known, i, FALSE) /\ Set(chk, i, FALSE) /\ Set(scn, i, FALSE)
              /\ UNCHANGED log
           \/ Fail(i, "build") /\ UNCHANGED tree
 BuildChecked(i) ==
   /\ On(i, "build", "built") /\ Rest /\ Set(known, i, TRUE)
-  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, scn>>
+  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, core, scn>>
   /\ \/ ~marks[i] /\ Set(chk, i, TRUE) /\ Move(i, "verify")
      \/ Fail(i, "build") /\ UNCHANGED chk
 
 Verify(i) ==
   /\ On(i, "verify", "run") /\ Rest
-  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, known, chk>>
+  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, core, known, chk>>
   /\ \/ Set(scn, i, TRUE)
         /\ Move(i, IF Break = "NothingMergedUnasked" THEN "merge" ELSE "merge_gate")
      \/ Fail(i, "build") /\ UNCHANGED scn
@@ -108,28 +110,30 @@ Verify(i) ==
 Join(i) ==           \* bring base into the branch
   /\ On(i, "merge", "run") /\ Rest /\ UNCHANGED <<plan, landed, base, has, for>>
   /\ IF landed[i] /\ Break # "LandedMeansMerged"
-     THEN Set(pc, i, "landed") /\ UNCHANGED <<log, at, marks, known, chk, scn>>
+     THEN Set(pc, i, "landed") /\ UNCHANGED <<log, at, marks, core, known, chk, scn>>
      ELSE IF at[i] = base
-     THEN Set(pc, i, "joined") /\ UNCHANGED <<log, at, marks, known, chk, scn>>
+     THEN Set(pc, i, "joined") /\ UNCHANGED <<log, at, marks, core, known, chk, scn>>
      ELSE /\ Set(pc, i, "joined") /\ Set(at, i, base) /\ \E m \in BOOLEAN : Set(marks, i, m)
+          /\ \E c \in BOOLEAN : Set(core, i, c)
           /\ Set(known, i, Break = "OnlyCheckedLands")
           /\ Set(chk, i, FALSE) /\ Set(scn, i, FALSE)
           /\ UNCHANGED log
 MergeChecked(i) ==
   /\ On(i, "merge", "joined") /\ Rest
-  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, scn>>
+  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, core, scn>>
+  /\ core[i] /\ Break # "ProtectedStays" => Fail(i, "build")   \* the guard, once more
   /\ \/ known[i] /\ Set(pc, i, "checked") /\ UNCHANGED <<log, known, chk>>
      \/ ~known[i] /\ ~marks[i] /\ Set(chk, i, TRUE) /\ Set(pc, i, "checked") /\ UNCHANGED <<log, known>>
-     \/ ~known[i] /\ Set(known, i, TRUE) /\ Fail(i, "build") /\ UNCHANGED chk
+     \/ (~known[i] \/ core[i]) /\ Set(known, i, TRUE) /\ Fail(i, "build") /\ UNCHANGED chk
 FastForward(i) ==
   /\ On(i, "merge", "checked") /\ Rest
-  /\ UNCHANGED <<plan, has, for, marks, chk, scn>>
+  /\ UNCHANGED <<plan, has, for, marks, core, chk, scn>>
   /\ \/ /\ at[i] = base /\ Set(pc, i, "landed") /\ Set(landed, i, TRUE)
         /\ base' = base + 1 /\ Set(at, i, base + 1) /\ UNCHANGED <<log, known>>
      \/ /\ Set(known, i, TRUE) /\ Move(i, "merge_gate") /\ UNCHANGED <<landed, base, at>>
 MergeLogged(i) ==
   /\ On(i, "merge", "landed") /\ Rest /\ Move(i, "merged") /\ Set(known, i, TRUE)
-  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, chk, scn>>
+  /\ UNCHANGED <<plan, landed, base, has, for, at, marks, core, chk, scn>>
 
 Crash ==             \* and start again: work being done is released, uncounted, unless it landed
   /\ crashes < MaxCrash /\ crashes' = crashes + 1
@@ -151,6 +155,7 @@ Past == {"build", "verify", "merge_gate", "merge", "merged"}
 NothingBuiltUnapproved == \A i \in Items : st[i] \in Past => ok[i] = plan[i] /\ ok[i] > 0
 NothingMergedUnasked   == \A i \in Items : pc[i] = "landed" => yes[i]
 OnlyCheckedLands       == \A i \in Items : landed[i] /\ pc[i] = "landed" => chk[i] /\ ~marks[i]
+ProtectedStays         == \A i \in Items : landed[i] => ~core[i]
 BoundedRuns            == \A i \in Items : runs[i] <= 2 * FailsMax
 BuiltToApprovedPlan    == \A i \in Items : st[i] \in {"verify", "merge_gate", "merge"} => for[i] = ok[i]
 LandedMeansMerged      == \A i \in Items : landed[i] => st[i] \in {"merge", "merged"}

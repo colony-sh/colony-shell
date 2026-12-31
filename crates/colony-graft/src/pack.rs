@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 
@@ -39,6 +39,11 @@ pub struct Source {
 
 /// Run git in `dir`, with none of the caller's git environment and no hooks or helpers.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    git_fed(dir, args, Stdio::null())
+}
+
+/// [`git`], reading `input`.
+pub(crate) fn git_fed(dir: &Path, args: &[&str], input: Stdio) -> Result<Vec<u8>> {
     let failed = |said: String| Error::Command {
         command: format!("git {}", args.first().unwrap_or(&"")),
         said,
@@ -57,6 +62,7 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
         .args(["-c", "core.autocrlf=false"])
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
+        .stdin(input)
         .output()
         .map_err(|e| failed(e.to_string()))?;
     if out.status.success() {
@@ -164,6 +170,20 @@ fn standing_lock(root: &Path, files: &BTreeMap<String, File>) -> Option<Vec<(Str
 /// # Errors
 /// When `root` is not a git repository with a manifest, or a file cannot be read.
 pub fn pack(root: &Path, version: &str) -> Result<Packed> {
+    packed(root, version, |_| true)
+}
+
+/// Pack what it takes to judge a copy and no more: the manifest, the lock and its signature.
+///
+/// # Errors
+/// As [`pack`].
+pub fn pack_list(root: &Path, version: &str) -> Result<Packed> {
+    packed(root, version, |name| {
+        matches!(name, MANIFEST | LOCK | SIGNATURE)
+    })
+}
+
+fn packed(root: &Path, version: &str, keep: fn(&str) -> bool) -> Result<Packed> {
     let manifest = manifest_in(root)?;
     let mut files = tracked(root, &manifest)?;
     let from: Vec<PathBuf> = files.keys().map(|name| root.join(name)).collect();
@@ -181,7 +201,7 @@ pub fn pack(root: &Path, version: &str) -> Result<Packed> {
 
     let write = |e: std::io::Error| Error::Malformed(format!("the archive: {e}"));
     let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::best()));
-    for (name, file) in &files {
+    for (name, file) in files.iter().filter(|(name, _)| keep(name)) {
         let mut header = tar::Header::new_gnu();
         header.set_size(file.content.len() as u64);
         header.set_mode(if file.exec { 0o755 } else { 0o644 });
@@ -254,6 +274,10 @@ impl Source {
     /// # Errors
     /// When `dir` exists and is not an empty folder, or cannot be written.
     pub fn eject(&self, dir: &Path) -> Result<()> {
+        let missing = |name: &String| !self.lock.is_open(name) && !self.files.contains_key(name);
+        if self.lock.files.keys().any(missing) {
+            return Err(Error::NoSource);
+        }
         let taken = match dir.read_dir() {
             Ok(mut entries) => entries.next().is_some(),
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
