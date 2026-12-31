@@ -23,10 +23,10 @@ setup() {
     export MY_API_KEY=daemon-secret
     unset ANTHROPIC_API_KEY OPENAI_API_KEY COLONY_API_KEY
     # A tool only the login shell knows of, as one installed after the daemon was.
-    export SHELL=/bin/bash
     printf '#!/bin/sh\necho "newtool says $1"\n' > "$HOME/.newtool/bin/newtool"
     chmod +x "$HOME/.newtool/bin/newtool"
     echo 'echo a banner; export PATH="$HOME/.newtool/bin:$PATH"' > "$HOME/.bash_profile"
+    cp "$HOME/.bash_profile" "$HOME/.zshrc"
     echo private > "$HOME/diary"
     cd "$work/project"
     git init -q -b main

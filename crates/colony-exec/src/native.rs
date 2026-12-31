@@ -334,10 +334,22 @@ fn rustup_home() -> Option<PathBuf> {
         .and_then(|p| p.canonicalize().ok())
 }
 
+/// The shell of your account. Not `$SHELL`: a daemon that Colony started has Colony there.
+fn login_shell() -> Option<String> {
+    // SAFETY: getpwuid returns null or a record that stays valid until the next call to it or
+    // its like. The shell is copied out at once, and the daemon calls none of them elsewhere.
+    let shell = unsafe {
+        let me = libc::getpwuid(libc::getuid()).as_ref()?;
+        std::ffi::CStr::from_ptr(me.pw_shell.as_ref()?)
+    };
+    let shell = shell.to_str().ok()?.trim();
+    (!shell.is_empty()).then(|| shell.to_string())
+}
+
 /// The PATH your login shell sets up now. The daemon's own is the one of the day it was
 /// installed. Falls back to that.
 fn login_path() -> String {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let shell = login_shell().unwrap_or_else(|| "/bin/zsh".to_string());
     // Interactive, since tools set PATH in the rc file.
     let mut cmd = Command::new(shell);
     cmd.args([
