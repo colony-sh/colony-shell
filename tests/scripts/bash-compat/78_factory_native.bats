@@ -123,7 +123,8 @@ for l in open(sys.argv[1]):
     sleep 1
     "$COLONY" -c 'factory native off'
     "$COLONY" -c 'factory new Another'
-    for _ in $(seq 100); do pgrep -f 'sleep 302' >/dev/null || break; sleep 0.1; done
+    # The proxy goes last.
+    for _ in $(seq 200); do pgrep -f "$(dirname "$COLONY")/colony-events proxy" >/dev/null || break; sleep 0.1; done
+    ! pgrep -f "$(dirname "$COLONY")/colony-events proxy"
     ! pgrep -f 'sleep 302'
-    ! pgrep -f 'colony-events proxy'
 }
