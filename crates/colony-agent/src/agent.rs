@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use colony_channels::LlmMessage;
+use colony_exec::heartbeat::Session;
 use colony_reflection::ReflectionObserver;
 use futures::StreamExt;
+use serde_json::json;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
@@ -42,6 +44,8 @@ pub struct Agent {
     tool_calls: u32,
     /// Every tool call that ran, in order, with its result.
     tool_log: Vec<ToolRecord>,
+    /// Where `process_full` writes what is said and done, as it happens.
+    session: Option<Arc<Session>>,
 }
 
 /// One tool call that ran: what was asked and what came back.
@@ -250,6 +254,7 @@ impl Agent {
             llm_channel_tx: None,
             tool_calls: 0,
             tool_log: Vec::new(),
+            session: None,
         })
     }
 
@@ -355,6 +360,34 @@ impl Agent {
         let (tx, rx) = mpsc::unbounded_channel();
         self.llm_channel_tx = Some(tx);
         rx
+    }
+
+    /// Keep what [`process_full`](Self::process_full) hears, says and does in `session`.
+    pub fn set_session(&mut self, session: Arc<Session>) {
+        self.session = Some(session);
+    }
+
+    /// Add the model's blocks from `kept` on to the session. Text still being written waits
+    /// unless this is the `end` of the reply.
+    fn keep(&self, blocks: &[ContentBlock], kept: &mut usize, end: bool) {
+        let Some(session) = &self.session else { return };
+        while let Some(block) = blocks.get(*kept) {
+            let open = *kept + 1 == blocks.len() && matches!(block, ContentBlock::Text { .. });
+            if open && !end {
+                return;
+            }
+            *kept += 1;
+            match block {
+                ContentBlock::Text { text } => session.add(json!({ "kind": "text", "text": text })),
+                ContentBlock::Thinking { thinking, .. } if !thinking.is_empty() => {
+                    session.add(json!({ "kind": "thinking", "text": thinking }));
+                }
+                ContentBlock::ToolUse { id, name, input } => {
+                    session.add(json!({ "kind": "call", "id": id, "tool": name, "input": input }))
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Send a message to the LLM channel if a writer is configured.
@@ -486,6 +519,9 @@ impl Agent {
         info!("Processing user input (full): {}", input);
 
         if !input.is_empty() {
+            if let Some(session) = &self.session {
+                session.add(json!({ "kind": "user", "text": input }));
+            }
             // Emit user message to LLM channel (fd 4)
             self.emit_to_llm_channel(LlmMessage::new(colony_channels::LlmRole::User, &input));
 
@@ -516,8 +552,12 @@ impl Agent {
         let mut response_text = String::new();
         // What the model wrote, in its order: providers need it back unchanged.
         let mut blocks: Vec<ContentBlock> = Vec::new();
+        let mut kept = 0;
 
         while let Some(event) = stream.next().await {
+            if event.is_err() {
+                self.keep(&blocks, &mut kept, true);
+            }
             match event? {
                 StreamEvent::TextDelta { text, .. } => {
                     response_text.push_str(&text);
@@ -548,10 +588,13 @@ impl Agent {
                 }
 
                 StreamEvent::Error { message } => {
+                    self.keep(&blocks, &mut kept, true);
                     return Err(AgentError::Protocol(format!("Stream error: {}", message)));
                 }
             }
+            self.keep(&blocks, &mut kept, false);
         }
+        self.keep(&blocks, &mut kept, true);
 
         if !response_text.is_empty() {
             // Emit assistant response to LLM channel (fd 4)
@@ -565,9 +608,13 @@ impl Agent {
         let mut results = Vec::new();
         for block in &blocks {
             if let ContentBlock::ToolUse { id, name, input } = block {
+                let content = self.handle_tool_use(id, name, input.clone()).await?;
+                if let Some(session) = &self.session {
+                    session.add(json!({ "kind": "result", "id": id, "output": content }));
+                }
                 results.push(ContentBlock::ToolResult {
                     tool_use_id: id.clone(),
-                    content: self.handle_tool_use(id, name, input.clone()).await?,
+                    content,
                 });
             }
         }
@@ -849,6 +896,31 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_session_has_what_was_asked_said_called_and_returned_in_order() {
+        let (mut agent, dir) = scripted_agent(1, "done", AgentConfig::default());
+        let path = dir.path().join("sessions/run-1.jsonl");
+        agent.set_session(Arc::new(Session::at(&path).unwrap()));
+        agent.process_full("go").await.unwrap();
+        let kept: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let kinds: Vec<_> = kept.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["user", "call", "text", "result"]);
+        assert_eq!(
+            (&kept[0]["text"], &kept[2]["text"]),
+            (&json!("go"), &json!("done"))
+        );
+        assert_eq!(
+            (&kept[1]["id"], &kept[1]["tool"]),
+            (&kept[3]["id"], &json!("file_read"))
+        );
+        let output = kept[3]["output"].as_str().unwrap();
+        assert!(output.contains("secret-free note"), "{output}");
     }
 
     #[tokio::test]

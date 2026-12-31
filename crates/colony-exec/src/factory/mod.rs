@@ -46,6 +46,8 @@ use crate::agents::{
     check_answer, Ask, Report, ANSWER_MAX, ASK_ANSWERED, ASK_DISMISSED, REPORT_POSTED,
 };
 
+use crate::heartbeat::{HEARTBEAT_ANSWERED, HEARTBEAT_FIRED};
+
 pub use cli::builtin_factory;
 pub use line::{recover, Line};
 
@@ -259,6 +261,22 @@ pub struct Step {
     pub failed: bool,
 }
 
+/// One run of an agent on a piece of work. Its session is at its address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Run {
+    pub address: String,
+    pub agent: String,
+    /// What the work was at.
+    pub state: State,
+    /// Unix ms.
+    pub at: i64,
+    /// Unix ms. `None`: it is going on.
+    pub ended: Option<i64>,
+    /// `acted`, `idle` or `missed`: it did not finish.
+    pub outcome: Option<String>,
+    pub tokens: u64,
+}
+
 /// One piece of work, as the log says it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
@@ -289,6 +307,8 @@ pub struct Item {
     /// Questions asked so far.
     asks: u64,
     pub history: Vec<Step>,
+    /// Oldest first.
+    pub runs: Vec<Run>,
     /// The event that filed it.
     filed: i64,
 }
@@ -340,6 +360,7 @@ impl Work {
 
     /// Fold one event in. A move applies only from the state it names.
     pub fn apply(&mut self, ev: &Event) {
+        self.ran(ev);
         if scout::apply(&mut self.watches, ev)
             || projects::apply(&mut self.projects, &mut self.chat, ev)
             || self.chat.apply(ev)
@@ -390,6 +411,7 @@ impl Work {
                     why: format!("filed by {}", ev.actor),
                     failed: false,
                 }],
+                runs: Vec::new(),
                 filed: ev.seq,
             });
             return;
@@ -431,6 +453,44 @@ impl Work {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Fold in a run's start or end. A station does one piece of work at a time, so its run is
+    /// for the work it is on.
+    fn ran(&mut self, ev: &Event) {
+        if ev.kind != HEARTBEAT_FIRED && ev.kind != HEARTBEAT_ANSWERED {
+            return;
+        }
+        let Some(address) = ev
+            .subject
+            .as_deref()
+            .and_then(|s| s.parse::<Address>().ok())
+        else {
+            return;
+        };
+        let Scope::Run { agent, .. } = &address.scope else {
+            return;
+        };
+        let on = |i: &&mut Item| i.active.as_ref() == Some(agent);
+        let Some(item) = self.by_id.values_mut().find(on) else {
+            return;
+        };
+        let address = address.to_string();
+        if ev.kind == HEARTBEAT_FIRED {
+            item.runs.push(Run {
+                address,
+                agent: agent.clone(),
+                state: item.state,
+                at: ev.at_ms,
+                ended: None,
+                outcome: None,
+                tokens: 0,
+            });
+        } else if let Some(run) = item.runs.iter_mut().rfind(|r| r.address == address) {
+            run.ended = Some(ev.at_ms);
+            run.outcome = ev.data["outcome"].as_str().map(String::from);
+            run.tokens = ev.data["tokens"].as_u64().unwrap_or(0);
         }
     }
 
@@ -639,6 +699,7 @@ impl Item {
             "plan": self.plan,
             "has_diff": self.commit.is_some(),
             "history": self.history,
+            "runs": self.runs,
         })
     }
 }

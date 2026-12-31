@@ -2424,3 +2424,8 @@
 [2026-12-30 18:50] BUG: F104 a changed copy built in a target directory shared with another copy ran without its change. See rule 77
 [2026-12-30 19:05] COMPLETE: F104 step 1; colony-graft 11, colony-exec lib 632, colony-ui-core 114, colony-tui 242, BATS 76 5/5 (new), clippy and fmt clean, verify 10/10. A copy built from nothing, one with a new prompt piece showed it, and a copy handed out by a copy was the same file for file. Not deployed to the soak binaries
 [2026-12-30 19:25] FIX: F104 a doc comment linked a private item, which CI's rustdoc refuses. cargo doc with -D warnings is clean for colony-graft, colony-exec and colony-ui-core. BATS 76 5/5 on CI's release build
+[2026-12-31 19:35] START: F105 agent sessions, asked by the human
+[2026-12-31 19:35] DECISION: F105 a session is a file beside the agent, not events: the log is permanent and already gets a run's outputs when it ends, and a session is written entry by entry. A private run opens no session at all
+[2026-12-31 19:35] DECISION: F105 which runs are for which work is folded from what the log already has (a station does one piece at a time), so work done before this has its runs too
+[2026-12-31 19:35] DECISION: F105 whether a run is live comes from the sessions the daemon has open, not from a replay of the log, because a reader asks every second
+[2026-12-31 20:00] COMPLETE: F105; colony-exec and colony-agent tests for it, BATS 78 3/3 (new), 72 and 73 as before, clippy and fmt clean. The full workspace runs in CI. Not deployed to the soak binaries

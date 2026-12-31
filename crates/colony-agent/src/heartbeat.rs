@@ -89,6 +89,14 @@ async fn run_agent(
     } else {
         build_checklist_prompt(checklist, None, &cwd, None)
     };
+    if let Some(session) = &config.session {
+        session.add(serde_json::json!({
+            "kind": "system",
+            "text": agent.system_prompt(),
+            "model": agent.current_provider().1,
+        }));
+        agent.set_session(Arc::clone(session));
+    }
     let limit = Duration::from_secs(config.timeout_secs);
 
     // Set from outside (a watch on the run's container) to stop the run now.

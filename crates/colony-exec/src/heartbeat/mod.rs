@@ -22,11 +22,13 @@ pub mod dashboard;
 pub mod parser;
 mod private;
 pub mod runner;
+pub mod session;
 pub mod storage;
 pub mod types;
 
 pub use parser::{body_is_empty, parse_duration, parse_heartbeat};
 pub use runner::{build_checklist_prompt, build_system_prompt, derive_status, extract_findings};
+pub use session::Session;
 pub use storage::HeartbeatStore;
 pub use types::*;
 
@@ -224,8 +226,21 @@ fn in_sandbox(
     callback: &AgentCallback,
     job: Option<(&Job, &mut JobResult, &mut Result<(), HeartbeatError>)>,
 ) -> (Result<HeartbeatRun, HeartbeatError>, Vec<String>) {
+    if !beat.spec.private {
+        config.session = Session::open(&beat.name, beat.run).map(Arc::new);
+    }
+    let session = config.session.clone();
+    let ended = |outcome: &Result<HeartbeatRun, HeartbeatError>| {
+        if let Some(session) = &session {
+            session.end(outcome);
+        }
+    };
     match agent_beat::open_sandbox(log, actor, beat) {
-        Err(e) => (Err(e), Vec::new()),
+        Err(e) => {
+            let outcome = Err(e);
+            ended(&outcome);
+            (outcome, Vec::new())
+        }
         Ok(sandbox) => {
             config.container = sandbox.as_ref().map(|s| s.container.clone());
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -244,6 +259,7 @@ fn in_sandbox(
                     "the run's container stopped mid-run; the run was ended".to_string(),
                 ));
             }
+            ended(&outcome);
             let Some(sandbox) = sandbox else {
                 return (outcome, Vec::new());
             };

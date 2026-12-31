@@ -72,6 +72,10 @@ pub struct HeartbeatConfig {
     /// heartbeat's. The body is then the job's brief, sent as it is.
     #[serde(skip)]
     pub job: Option<String>,
+    /// Where the run's session is kept as it goes. Set by the scheduler for a named agent
+    /// that is not private.
+    #[serde(skip)]
+    pub session: Option<std::sync::Arc<super::Session>>,
 }
 
 impl Default for HeartbeatConfig {
@@ -87,6 +91,7 @@ impl Default for HeartbeatConfig {
             container: None,
             cancel: None,
             job: None,
+            session: None,
         }
     }
 }

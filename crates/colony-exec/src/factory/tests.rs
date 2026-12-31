@@ -86,6 +86,21 @@ fn work_is_the_fold_of_its_events() {
         json!({"state": "plan", "agent": "factory-planner"}),
     );
     assert_eq!(item(&log).active.as_deref(), Some("factory-planner"));
+    // Its run is the work's. One of an agent that is not on it is not.
+    let run = crate::agents::run_address("factory-planner", 7);
+    let other = crate::agents::run_address("lead-miner", 7);
+    emit(&log, &run, HEARTBEAT_FIRED, json!({"beat": 7}));
+    emit(&log, &other, HEARTBEAT_FIRED, json!({"beat": 7}));
+    assert_eq!(item(&log).runs[0].ended, None);
+    let answer = json!({"outcome": "acted", "tokens": 9});
+    emit(&log, &run, HEARTBEAT_ANSWERED, answer);
+    let runs = item(&log).runs;
+    assert_eq!((runs.len(), runs[0].tokens), (1, 9));
+    assert_eq!(
+        (&runs[0].address, runs[0].state),
+        (&run.to_string(), State::Plan)
+    );
+    assert!(runs[0].ended.is_some());
     moved(
         &log,
         json!({"from": "plan", "to": "plan", "why": "w", "failed": true, "feedback": "f"}),
