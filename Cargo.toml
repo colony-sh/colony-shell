@@ -15,6 +15,7 @@ members = [
     "crates/colony-tuple",
     "crates/colony-mcp",
     "crates/colony-focus",
+    "crates/colony-graft",
     "crates/colony-secure",
     "crates/colony-reflection",
     "crates/colony-shell",
@@ -125,6 +126,7 @@ colony-memory = { path = "crates/colony-memory" }
 colony-tuple = { path = "crates/colony-tuple" }
 colony-mcp = { path = "crates/colony-mcp" }
 colony-focus = { path = "crates/colony-focus" }
+colony-graft = { path = "crates/colony-graft" }
 colony-secure = { path = "crates/colony-secure" }
 colony-filetree = { path = "crates/colony-filetree" }
 colony-reflection = { path = "crates/colony-reflection" }

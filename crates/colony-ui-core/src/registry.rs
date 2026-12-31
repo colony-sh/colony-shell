@@ -7,6 +7,12 @@ use crate::builtins::{
 use crate::component::PromptComponent;
 use std::collections::HashMap;
 
+/// The pieces on the left of the prompt, in order. Here, beside the list of pieces there are,
+/// so that a copy of Colony can change both: see `GRAFT.md`.
+pub const PROMPT_LEFT: &[&str] = &["pwd", "git_branch", "git_status"];
+/// The pieces on the right of the prompt, in order.
+pub const PROMPT_RIGHT: &[&str] = &["model", "jobs", "exit_status"];
+
 pub struct ComponentRegistry {
     components: HashMap<String, Box<dyn PromptComponent>>,
 }
@@ -86,6 +92,14 @@ mod tests {
         assert!(registry.get("docker_status").is_some());
         assert!(registry.get("hostname").is_some());
         assert!(registry.get("lsp").is_some());
+    }
+
+    #[test]
+    fn test_prompt_names_only_registered_pieces() {
+        let registry = ComponentRegistry::default();
+        for id in PROMPT_LEFT.iter().chain(PROMPT_RIGHT) {
+            assert!(registry.contains(id), "{id}");
+        }
     }
 
     #[test]

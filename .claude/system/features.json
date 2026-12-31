@@ -2092,6 +2092,20 @@
         "Started 2026-12-30: design approved by the human, one pull request per step",
         "Step 1 done 2026-12-30: the line's model, the CI checks and the two faults the model found"
       ]
+    },
+    {
+      "id": "F104",
+      "name": "Graft: Colony carries its own source",
+      "description": "The colony-graft crate and the graft builtin. A release build packs the source git tracks, less what GRAFT.toml leaves out, into the colony binary. graft eject writes it to a new git repository; graft check compares a copy with GRAFT.lock, the hash of every shipped file, and refuses a copy that changed anything outside the open paths; graft sign signs that list with an SSH key. What judges a copy is the source the running colony carries, never the copy. Open for now: the prompt's and sidebar's pieces, the prompt's list, and changes/. F103 is left for the TLA+ work. Steps to come: the factory changes a copy behind the same guard, a copy takes a signed release, install and go back.",
+      "status": "in_progress",
+      "priority": 1,
+      "dependencies": [
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-30: design approved by the human, https://claude.ai/artifact/NnwLzvUwX7gc3UYocCAb6B",
+        "Step 1 of 5 done 2026-12-30: carry, eject, check, sign"
+      ]
     }
   ]
 }

@@ -119,7 +119,12 @@
 75. Cache key is (cwd, timestamp) - invalidated on directory change or TTL expiry
 76. PromptComponent trait takes &self, so interior mutability required for caching
 
+## Graft
+
+77. Give every copy of Colony its own target directory. Cargo names a workspace member's build by its path inside the workspace and judges it by file times, so two copies that share CARGO_TARGET_DIR can hand each other stale code with no warning
+78. GRAFT.toml lists what a copy may change. Anything new is protected until it is listed there, and a path is opened only in a change of its own
+
 ## TLA+
 
-77. A change to what the factory line does changes specs/factory/Factory.tla in the same commit, and check-model.sh must pass
-78. A rule in a model must be able to fail: Break = "<Rule>" makes the model break it
+79. A change to what the factory line does changes specs/factory/Factory.tla in the same commit, and check-model.sh must pass
+80. A rule in a model must be able to fail: Break = "<Rule>" makes the model break it

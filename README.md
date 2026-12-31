@@ -194,6 +194,12 @@ context:show --last 5
 context:add "remember this"
 ```
 
+## Your own copy
+
+A release build of Colony carries its own source. `graft eject <dir>` writes it to a new git
+repository, and [`GRAFT.md`](GRAFT.md) says what a copy may change. A debug build carries
+none unless it is made with `COLONY_CARRY_SOURCE=1`.
+
 ## License
 
-MIT OR Apache-2.0
+[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)

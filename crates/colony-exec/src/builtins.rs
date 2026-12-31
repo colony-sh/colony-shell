@@ -135,6 +135,7 @@ fn is_builtin_base(name: &str) -> bool {
             | "draw"
             | "agent"
             | "factory"
+            | "graft"
     )
 }
 
@@ -393,6 +394,15 @@ pub fn execute_builtin(
                 crate::factory::builtin_factory
             };
             Ok(run(&args, &actor, std::path::Path::new(&cwd)))
+        }
+        "graft" => {
+            let cwd = context
+                .get_var_or_env("PWD")
+                .unwrap_or_else(|| ".".to_string());
+            Ok(match colony_graft::run(&args, std::path::Path::new(&cwd)) {
+                0 => BuiltinResult::Success(0),
+                code => BuiltinResult::Failure(code),
+            })
         }
         _ => unreachable!("is_builtin returned true but no handler"),
     };

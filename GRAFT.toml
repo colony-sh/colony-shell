@@ -1,0 +1,46 @@
+# What a copy of Colony may change, for `graft` and for people. See GRAFT.md.
+
+[app]
+name = "colony"
+purpose = "A bash-compatible shell that people and agents share, and the daemon behind it."
+licence = "MIT OR Apache-2.0"
+
+[maker]
+# The SSH public key that signs releases. Empty until the first signed release.
+key = ""
+
+[build]
+toolchain = "stable Rust and a C compiler"
+command = "cargo build --release --locked --bin colony --bin colony-events"
+checks = ["cargo test --locked -p colony-ui-core"]
+
+# A path that ends in / is a folder. Everything that is not listed is protected.
+[open]
+paths = [
+    "changes/",
+    "crates/colony-ui-core/src/builtins/",
+    "crates/colony-ui-core/src/registry.rs",
+]
+
+[core]
+why = """
+Everything else, because it has to mean the same in every copy: the factory and its approvals, the containers \
+and their network limits, the event log's format, private runs, the build files and the \
+list of libraries, and Graft itself."""
+
+[permissions]
+note = """
+A shell can do anything you can, so an open part runs with your full rights and nothing \
+enforces less. Take only changes that you or your own agents made, and read them."""
+
+# Tracked here, and no part of the source a copy needs.
+[source]
+leave_out = [
+    ".colony/",
+    ".desloppify/",
+    "bats_full_results.txt",
+    "bats_results.txt",
+    "crates/colony-memory/.fastembed_cache/",
+    "scorecard.png",
+    "tests/scripts/bash-compat/.colony/",
+]

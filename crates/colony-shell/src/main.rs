@@ -15,6 +15,7 @@ mod widget_server;
 
 #[tokio::main]
 async fn main() -> miette::Result<()> {
+    colony_graft::carry(include_bytes!(concat!(env!("OUT_DIR"), "/source.tar.gz")));
     colony_agent::heartbeat::install();
     shell::run().await
 }

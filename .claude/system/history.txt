@@ -2416,3 +2416,11 @@
 [2026-12-30 23:45] DECISION: F103 the end-to-end factory tests run in CI on an image made from the job's own binaries, as root, and each test's log is checked against the model
 [2026-12-31 00:45] FIX: F103 the CI job for the end-to-end factory tests failed: the test image had no /work of its own, so podman made one that the run's user could not write to. The image script now makes it. The chat test now waits until a killed daemon is really gone
 [2026-12-30 23:55] FIX: F101 the reviewer looked claims up in what was filed but not in what the person later said with revise, so a fact given there would have failed as unsupported. It now gets every revision with the request. Found on the first run on a real model (Opus 5.5, plan only: 2 min, 367,043 tokens)
+[2026-12-30 18:45] START: F104 Graft, step 1 of 5: Colony carries its own source (design approved by the human)
+[2026-12-30 18:45] DECISION: F104 the running colony judges a copy with the list it carries itself, or one its maker signed. The copy's own manifest and list count for nothing until they match
+[2026-12-30 18:45] DECISION: F104 only files git tracks are packed, so nothing you keep beside the source can end up in a binary. graft check walks every file, tracked or not, because an ignored .cargo/config.toml changes a build too
+[2026-12-30 18:45] DECISION: F104 only a release build packs the source (or COLONY_CARRY_SOURCE=1), so an ordinary debug build is no slower
+[2026-12-30 18:45] CHANGE: F104 which pieces the prompt shows moved from manager.rs to registry.rs, unchanged, because a new piece could not be shown from the open parts alone
+[2026-12-30 18:50] BUG: F104 a changed copy built in a target directory shared with another copy ran without its change. See rule 77
+[2026-12-30 19:05] COMPLETE: F104 step 1; colony-graft 11, colony-exec lib 632, colony-ui-core 114, colony-tui 242, BATS 76 5/5 (new), clippy and fmt clean, verify 10/10. A copy built from nothing, one with a new prompt piece showed it, and a copy handed out by a copy was the same file for file. Not deployed to the soak binaries
+[2026-12-30 19:25] FIX: F104 a doc comment linked a private item, which CI's rustdoc refuses. cargo doc with -D warnings is clean for colony-graft, colony-exec and colony-ui-core. BATS 76 5/5 on CI's release build
