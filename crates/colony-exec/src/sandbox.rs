@@ -19,6 +19,8 @@
 //!
 //! Both containers run with a user namespace (their root is uid 200000 in the podman VM),
 //! every capability dropped, `no-new-privileges`, and pid and memory limits.
+//!
+//! A run whose image is [`NATIVE`] has none of this: it runs on this Mac, see [`crate::native`].
 // ponytail: copy, not an overlay mount: a rootful podman's overlay volumes are root-owned and
 // unwritable from a user namespace; use `:O` if the machine goes rootless.
 
@@ -29,6 +31,8 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+
+use crate::native::{self, Native, NATIVE};
 
 /// The image `agent new --image run` means.
 pub const DEFAULT_IMAGE: &str = "localhost/colony-run:latest";
@@ -53,7 +57,8 @@ const HARDENING: [&str; 11] = [
 ];
 
 /// Git on a job's baseline: a directory outside `/work`, and no settings but its own.
-const JOB_GIT: &str = "git --git-dir=/tmp/colony-job.git --work-tree=/work \
+const JOB_GIT: &str =
+    "git --git-dir=\"${TMPDIR:-/tmp}/colony-job.git\" --work-tree=\"${COLONY_WORK:-/work}\" \
                        -c user.name=colony -c user.email=colony@localhost -c core.autocrlf=false";
 /// Longest patch a job hands back, in bytes.
 const PATCH_MAX: usize = 5_000_000;
@@ -144,14 +149,41 @@ impl Sandbox {
         workdir: &Path,
         grants: &[String],
     ) -> Result<Self, String> {
-        ensure_machine()?;
         let mut sandbox = Self::named(agent, run);
+        if image == NATIVE {
+            sandbox.remove();
+            let mut skipped = Vec::new();
+            let copy = |to: &Path| copy_without_secrets(workdir, to, Path::new(""), &mut skipped);
+            sandbox.native().start(grants, copy).map_err(|e| {
+                sandbox.native().remove();
+                e
+            })?;
+            sandbox.skipped = skipped;
+            return Ok(sandbox);
+        }
+        ensure_machine()?;
         sandbox.remove();
         sandbox.skipped = sandbox.create(image, workdir, grants).map_err(|e| {
             sandbox.remove();
             e
         })?;
         Ok(sandbox)
+    }
+
+    /// The run's place on this Mac, if it is not in a container.
+    fn native(&self) -> Native {
+        Native::named(&self.container)
+    }
+
+    /// A command where the run is, to be given a program and its arguments.
+    fn exec(&self) -> Command {
+        let native = self.native();
+        if native.exists() {
+            return native.exec();
+        }
+        let mut cmd = podman();
+        cmd.args(["exec", "-w", "/work", &self.container]);
+        cmd
     }
 
     /// Where the run's filtered copy of its workdir is staged.
@@ -232,7 +264,13 @@ impl Sandbox {
     }
 
     /// What the run changed in its scratch worktree, as a unified diff. Empty if nothing.
+    /// Without a container it is what changed since [`Sandbox::baseline`].
     pub fn diff(&self) -> Result<String, String> {
+        if self.native().exists() {
+            return self
+                .patch()
+                .map(|p| String::from_utf8_lossy(&p).to_string());
+        }
         let out = podman()
             .args([
                 "exec",
@@ -265,20 +303,18 @@ impl Sandbox {
         let script = format!("( {script}\n) 2>&1; printf '{END}%d' $?");
         let mut said = String::new();
         for _ in 0..3 {
-            let out = podman()
-                .args(["exec", "-w", "/work", &self.container, "bash", "-c"])
-                .args([&script, "bash", arg])
+            let out = self
+                .exec()
+                .args(["bash", "-c", &script, "bash", arg])
                 .stdin(Stdio::null())
                 .output()
-                .map_err(|e| format!("podman: {e}"))?;
+                .map_err(|e| format!("bash: {e}"))?;
             if let Some(done) = split_end(&out.stdout) {
                 return Ok(done);
             }
             said = String::from_utf8_lossy(&out.stderr).trim().to_string();
         }
-        Err(format!(
-            "podman: the command's output did not arrive: {said}"
-        ))
+        Err(format!("the command's output did not arrive: {said}"))
     }
 
     /// Record `/work` as it is now, as what [`Sandbox::patch`] compares with. The git
@@ -298,7 +334,7 @@ impl Sandbox {
     pub fn patch(&self) -> Result<Vec<u8>, String> {
         let (code, out) = self.bash(
             &format!(
-                "set -o pipefail; {JOB_GIT} add -A 2>/tmp/colony-job.err || {{ cat /tmp/colony-job.err; exit 1; }}\n\
+                "set -o pipefail; {JOB_GIT} add -A 2>\"${{TMPDIR:-/tmp}}/colony-job.err\" || {{ cat \"${{TMPDIR:-/tmp}}/colony-job.err\"; exit 1; }}\n\
                  {JOB_GIT} diff --cached --binary --no-renames HEAD | head -c {}",
                 PATCH_MAX + 1
             ),
@@ -325,6 +361,10 @@ impl Sandbox {
     /// Run a command line in `/work` through Colony's shell. Returns its exit code (124: it
     /// ran past `CHECK_SECS`) and the end of what it printed.
     pub fn check(&self, command: &str) -> Result<(i32, String), String> {
+        let native = self.native();
+        if native.exists() {
+            return native_check(&native, command, Duration::from_secs(CHECK_SECS));
+        }
         let (code, out) = self.bash(
             &format!(
                 "set -o pipefail; timeout -k 5 {CHECK_SECS} colony -c \"$1\" 2>&1 | tail -c 4000"
@@ -336,6 +376,11 @@ impl Sandbox {
 
     /// Every request the proxy saw, in order.
     pub fn verdicts(&self) -> Vec<Verdict> {
+        let native = self.native();
+        if native.exists() {
+            let log = std::fs::read_to_string(native.proxy_log()).unwrap_or_default();
+            return parse_verdicts(&log);
+        }
         let Ok(out) = run(podman().args(["logs", &self.proxy])) else {
             return Vec::new();
         };
@@ -344,7 +389,11 @@ impl Sandbox {
 
     /// Whether the run's container is still running. A podman that cannot be asked counts
     /// as yes: only a container podman says is gone or stopped has died.
+    /// Without a container there is nothing that could stop.
     pub fn is_running(&self) -> bool {
+        if self.native().exists() {
+            return true;
+        }
         let Ok(out) = podman()
             .args(["inspect", "-f", "{{.State.Running}}", &self.container])
             .stdin(Stdio::null())
@@ -377,6 +426,11 @@ impl Sandbox {
     /// Remove the container, the proxy, the network and the staged workdir. Missing ones
     /// are fine.
     pub fn remove(&self) {
+        let native = self.native();
+        if native.exists() {
+            native.remove();
+            return;
+        }
         let _ = std::fs::remove_dir_all(self.staging());
         let _ = podman()
             .args(["rm", "-f", "-t", "0", &self.container, &self.proxy])
@@ -391,6 +445,48 @@ impl Sandbox {
             .stdout(Stdio::null())
             .status();
     }
+}
+
+/// A command line for the run `container` names, through Colony's shell.
+pub fn shell(container: &str, command: &str) -> Command {
+    let native = Native::named(container);
+    let mut cmd = if native.exists() {
+        let mut cmd = native.exec();
+        cmd.arg(native::colony());
+        cmd
+    } else {
+        let mut cmd = podman();
+        cmd.args(["exec", container, "colony"]);
+        cmd
+    };
+    cmd.args(["-c", command]);
+    cmd
+}
+
+/// Where the run `container` names has its copy of the project.
+pub fn work(container: &str) -> PathBuf {
+    let native = Native::named(container);
+    if native.exists() {
+        native.work()
+    } else {
+        PathBuf::from("/work")
+    }
+}
+
+/// [`Sandbox::check`] on this Mac, which has no `timeout`.
+fn native_check(native: &Native, command: &str, limit: Duration) -> Result<(i32, String), String> {
+    let script =
+        format!("set -o pipefail; \"$1\" -c \"$2\" 2>&1 | tail -c 4000; printf '{END}%d' $?");
+    let mut cmd = native.exec();
+    cmd.args(["bash", "-c", &script, "bash"])
+        .arg(native::colony())
+        .arg(command);
+    let said = native::output_within(&mut cmd, limit).map_err(|e| format!("bash: {e}"))?;
+    let Some(said) = said else {
+        return Ok((124, format!("it ran past {}s", limit.as_secs())));
+    };
+    let (code, out) = split_end(&said).ok_or("the check's output did not arrive")?;
+    Ok((code, String::from_utf8_lossy(&out).to_string()))
 }
 
 /// How often [`Sandbox::watch`] asks podman.
@@ -489,7 +585,7 @@ fn open_to_container(file: &Path) -> std::io::Result<()> {
 }
 
 /// Create the directory runs are staged in, closed to other users of this machine.
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))

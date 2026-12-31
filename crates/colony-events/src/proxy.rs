@@ -5,7 +5,7 @@
 //! granted. It speaks HTTP proxy: `CONNECT host:port` (HTTPS) and absolute-form requests
 //! (`GET http://host/...`). Each request's verdict is one JSON line on stdout,
 //! `{"host", "port", "allowed"}`, which the daemon reads back into the event log when the
-//! run ends.
+//! run ends. The first line is `{"listening": "<address>"}`.
 //!
 //! ```text
 //! colony-events proxy --listen 0.0.0.0:3128 --allow news.ycombinator.com,*.reddit.com
@@ -39,6 +39,11 @@ pub async fn main(args: &[String]) -> std::io::Result<()> {
         }
     }
     let listener = TcpListener::bind(&listen).await?;
+    // With port 0 this is how who started it learns the port.
+    println!(
+        "{}",
+        serde_json::json!({ "listening": listener.local_addr()?.to_string() })
+    );
     let allow = std::sync::Arc::new(allow);
     loop {
         let (client, _) = listener.accept().await?;

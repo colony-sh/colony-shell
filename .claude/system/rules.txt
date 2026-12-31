@@ -128,3 +128,8 @@
 
 79. A change to what the factory line does changes specs/factory/Factory.tla in the same commit, and check-model.sh must pass
 80. A rule in a model must be able to fail: Break = "<Rule>" makes the model break it
+
+## Runs without a container
+
+82. In a sandbox-exec profile the last matching rule wins only among rules of the same operation: (deny file-read-data ...) beats a later (allow file-read* ...). Name file-read* in every rule about reading
+83. "localhost" in a sandbox-exec profile is every address of this machine, a Tailscale one too. Whatever takes answers there (the viewport) needs its port denied

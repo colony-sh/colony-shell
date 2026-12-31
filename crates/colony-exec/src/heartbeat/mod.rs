@@ -1082,7 +1082,7 @@ mod agent_beat {
             &beat.spec.grants,
         )
         .and_then(|sandbox| {
-            if beat.job {
+            if beat.job || image == crate::native::NATIVE {
                 sandbox.baseline().map_err(|e| {
                     sandbox.remove();
                     e
@@ -1090,7 +1090,14 @@ mod agent_beat {
             }
             Ok(sandbox)
         })
-        .map_err(|e| agent_err(format!("the run's container did not start: {e}")))?;
+        .map_err(|e| {
+            let place = if image == crate::native::NATIVE {
+                "sandbox"
+            } else {
+                "container"
+            };
+            agent_err(format!("the run's {place} did not start: {e}"))
+        })?;
         let run_addr = agents::run_address(&beat.name, beat.run);
         let data = json!({ "container": sandbox.container, "image": image, "grants": beat.spec.grants, "skipped": sandbox.skipped });
         if let Err(e) = log.append(

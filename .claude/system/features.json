@@ -2106,6 +2106,20 @@
         "Started 2026-12-30: design approved by the human, https://claude.ai/artifact/NnwLzvUwX7gc3UYocCAb6B",
         "Step 1 of 5 done 2026-12-30: carry, eject, check, sign"
       ]
+    },
+    {
+      "id": "F106",
+      "name": "The factory on this Mac, without a container",
+      "description": "factory native on runs the factory's agents and checks with the tools installed on the Mac instead of in the run image, inside sandbox-exec: a run writes only to its scratch copy, reads of the home directory only what is on the login shell's PATH, gets none of the daemon's environment, and reaches localhost (less the viewport) and its granted hosts through the same proxy. ADE method place. macOS only.",
+      "status": "in_progress",
+      "priority": 1,
+      "dependencies": [
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-31: asked by the human, so the factory can work on projects whose tools are not in the image (Blood)",
+        "Built 2026-12-31: engine and the board's picker. Tested on a Mac with a fake model; not run on a real model, not deployed"
+      ]
     }
   ]
 }

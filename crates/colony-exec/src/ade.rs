@@ -35,6 +35,7 @@
 //! | `save_project` | `{id?, name, goals, repos, agents}` | `{id}`; the whole project. What it takes in leaves any other project |
 //! | `remove_project` | `{id}` | `{seq}`; its directions end, and all else stays |
 //! | `watch`, `unwatch` | `{repo}` | `{}`; the scout looks through it every day, or no longer |
+//! | `place` | `{native?}` | `{native, can}`; whether the factory runs on this Mac instead of in containers, after setting it if `native` is there, and whether this machine can |
 //! | `mail_...` | | mail, when the daemon was given an [`Extension`] for it: see the `colony-mail` crate. Nothing of it is in the log, so no event tells of it |
 //! | `subscribe` | `{after?}` | `{subscribed: true}`, then `{"id", "event": {...}}` for every event after `after` (default: the newest), as it is appended, until the connection closes |
 //!
@@ -336,6 +337,15 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
         "unwatch" => {
             crate::factory::scout::unwatch(log, "ade", Path::new(text("repo")?))?;
             Ok(json!({}))
+        }
+        "place" => {
+            if let Some(native) = params["native"].as_bool() {
+                crate::factory::set_native(log, "ade", native)?;
+            }
+            Ok(json!({
+                "native": crate::factory::is_native(log)?,
+                "can": crate::native::supported().is_ok(),
+            }))
         }
         "" => Err("missing method".to_string()),
         other => Err(format!("unknown method '{other}'")),

@@ -18,6 +18,9 @@
 //! They differ in the agents at the stations. The last two write text, which ends merged like
 //! any other change: nothing here publishes or sends it.
 //!
+//! Its agents and checks run in containers, or on this Mac with the tools installed there, as
+//! you choose ([`set_native`]). "Container" below is either.
+//!
 //! What the line does not take an agent's word for:
 //!
 //! - A station works on a copy in its container. What it changed comes back as a patch, which
@@ -60,6 +63,9 @@ pub const WORK_MOVED: &str = "WorkMoved";
 pub const WORK_RELEASED: &str = "WorkReleased";
 /// Event: it has a plan. Subject: the work's plan. Data: a [`Plan`] and its `content`.
 pub const PLAN_RECORDED: &str = "PlanRecorded";
+
+/// Event: you chose where the factory's agents and checks run. No subject. Data: `{native}`.
+pub const FACTORY_PLACED: &str = "FactoryPlaced";
 
 /// Failed steps in a row, across stations, before it is stuck. Your answer starts it over.
 pub const FAILS_MAX: u32 = 4;
@@ -311,6 +317,37 @@ impl Item {
 /// `colony://local/data/work/<id>`.
 pub fn work_address(id: u64) -> Address {
     Address::local(Scope::Work(id))
+}
+
+/// Whether the factory runs on this Mac ([`crate::native`]) instead of in containers. It holds
+/// for every step that starts after you chose, of all work, whatever image that was filed with.
+pub fn is_native(log: &EventLog) -> Result<bool, String> {
+    let chosen = log.of_kind(FACTORY_PLACED, 1).map_err(|e| e.to_string())?;
+    Ok(chosen.first().is_some_and(|ev| ev.data["native"] == true))
+}
+
+/// Choose where the factory runs. Returns the event's number.
+pub fn set_native(log: &EventLog, actor: &str, native: bool) -> Result<i64, String> {
+    if native {
+        crate::native::supported()?;
+    }
+    log.append(
+        actor,
+        FACTORY_PLACED,
+        None,
+        None,
+        json!({ "native": native }),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The image a step of this filing runs in now.
+fn image(log: &EventLog, filing: &Filing) -> Result<String, String> {
+    Ok(if is_native(log)? {
+        crate::native::NATIVE.to_string()
+    } else {
+        filing.image.clone()
+    })
 }
 
 /// Everything on the line, folded from the log.

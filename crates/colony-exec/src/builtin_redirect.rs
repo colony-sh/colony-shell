@@ -4,7 +4,7 @@
 //! applied to the shell's own file descriptors temporarily.
 //!
 //! Strategy:
-//! 1. Save current FDs that will be redirected (using F_DUPFD to fds >= 100)
+//! 1. Save current FDs that will be redirected (using F_DUPFD_CLOEXEC to fds >= 100)
 //! 2. Apply redirects using dup2 on shell's FDs
 //! 3. Execute builtin
 //! 4. Restore saved FDs
@@ -53,7 +53,7 @@ impl BuiltinRedirectGuard {
         // This avoids conflicts with user-allocated fds like exec {fd}>file
         // Only save FDs that currently exist (don't try to save fd 3 if it will be created)
         for &fd in &affected_fds {
-            match fcntl(fd, FcntlArg::F_DUPFD(SAVED_FD_MIN)) {
+            match fcntl(fd, FcntlArg::F_DUPFD_CLOEXEC(SAVED_FD_MIN)) {
                 Ok(saved_fd) => {
                     tracing::debug!(
                         "BuiltinRedirectGuard: F_DUPFD({}, {}) = {}",
@@ -87,9 +87,13 @@ impl BuiltinRedirectGuard {
 
         // Apply redirects to the shell's FDs
         // Note: We don't track opened FDs here because restore will fix everything
+        // The guard comes first: a redirect that fails drops it, which puts back what was saved.
+        // Left open, the copies would go to every later child, and whoever reads the shell's
+        // output would wait for a background one to end.
+        let guard = Self { saved_fds };
         let _opened_fds = crate::apply_redirects(redirects, context)?;
 
-        Ok(Self { saved_fds })
+        Ok(guard)
     }
 }
 
