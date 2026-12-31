@@ -2424,3 +2424,7 @@
 [2026-12-30 18:50] BUG: F104 a changed copy built in a target directory shared with another copy ran without its change. See rule 77
 [2026-12-30 19:05] COMPLETE: F104 step 1; colony-graft 11, colony-exec lib 632, colony-ui-core 114, colony-tui 242, BATS 76 5/5 (new), clippy and fmt clean, verify 10/10. A copy built from nothing, one with a new prompt piece showed it, and a copy handed out by a copy was the same file for file. Not deployed to the soak binaries
 [2026-12-30 19:25] FIX: F104 a doc comment linked a private item, which CI's rustdoc refuses. cargo doc with -D warnings is clean for colony-graft, colony-exec and colony-ui-core. BATS 76 5/5 on CI's release build
+[2026-12-31 14:40] START: F106 the factory on this Mac without a container, asked by the human
+[2026-12-31 14:40] DECISION: F106 one setting for the whole factory, in the log (FactoryPlaced), not one per filing: work already filed moves with it, and no image has to be kept for the coordinator or the scout
+[2026-12-31 14:40] DECISION: F106 native is not bare: every command is in sandbox-exec. Reads of the home directory are what the login shell's PATH leads to, worked out at each start, so there is no list of tools to keep up
+[2026-12-31 14:40] DECISION: F106 where a step runs is not in the TLA+ model, and no state or move changed, so specs/factory is as it was

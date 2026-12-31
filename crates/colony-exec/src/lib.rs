@@ -29,6 +29,7 @@ pub mod heartbeat;
 pub mod history;
 mod jobs;
 pub mod mirror;
+pub mod native;
 pub mod panes;
 mod path;
 mod pipeline;

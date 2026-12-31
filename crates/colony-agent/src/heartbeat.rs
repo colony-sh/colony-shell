@@ -14,7 +14,8 @@
 //! A named agent with an image runs in its own container instead (`config.container`,
 //! set by the scheduler). Its one tool, `shell`, runs a command there through Colony's
 //! shell, in `/work`, a scratch copy of the agent's workdir; the container reaches only the
-//! hosts the agent was granted.
+//! hosts the agent was granted. With the factory set to run on this Mac, the container is a
+//! sandbox here instead ([`colony_exec::native`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -78,7 +79,7 @@ async fn run_agent(
             SHELL_TIMEOUT
         };
         *agent.tools_mut() = container_tools(container, longest);
-        "/work".to_string()
+        colony_exec::sandbox::work(container).display().to_string()
     } else {
         *agent.tools_mut() = unattended_tools(config.mode, &root);
         root.display().to_string()
@@ -222,6 +223,7 @@ fn container_tools(container: &str, timeout: Duration) -> ToolRegistry {
     tools.register_tool(
         Box::new(ContainerShell {
             container: container.to_string(),
+            native: colony_exec::sandbox::work(container) != Path::new("/work"),
             timeout,
         }),
         ToolClassification::Programmatic,
@@ -241,6 +243,8 @@ const SHELL_OUTPUT_MAX: u64 = 16 * 1024;
 /// Runs a command in the run's container through Colony's shell (`colony -c`).
 struct ContainerShell {
     container: String,
+    /// It is not a container but this Mac.
+    native: bool,
     /// Longest a command may run.
     timeout: Duration,
 }
@@ -265,6 +269,13 @@ impl Tool for ContainerShell {
     }
 
     fn description(&self) -> &str {
+        if self.native {
+            return "Run a command on this Mac, in a sandbox, through Colony's shell \
+                    (bash-compatible), in $COLONY_WORK: a scratch copy of the project. What you \
+                    change there is the run's diff and never touches the real project. The tools \
+                    installed on this Mac are there. Only $COLONY_WORK, $HOME and $TMPDIR can be \
+                    written, and only this machine and the hosts this agent was granted reached.";
+        }
         "Run a command in this run's container through Colony's shell (bash-compatible), in \
          /work: a scratch copy of the project. What you change there is the run's diff and \
          never touches the real project. Only the hosts this agent was granted can be reached; \
@@ -284,9 +295,10 @@ impl Tool for ContainerShell {
         let Some(command) = params.get("command").and_then(serde_json::Value::as_str) else {
             return Ok(ToolOutput::failure("missing command"));
         };
-        let mut cmd = tokio::process::Command::from(colony_exec::sandbox::podman());
+        let shell = colony_exec::sandbox::shell(&self.container, command);
+        let mut cmd = tokio::process::Command::from(shell);
         let spawned = cmd
-            .args(["exec", &self.container, "colony", "-c", command])
+            .process_group(0)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -294,14 +306,22 @@ impl Tool for ContainerShell {
             .spawn();
         let mut child = match spawned {
             Ok(child) => child,
-            Err(e) => return Ok(ToolOutput::failure(format!("podman: {e}"))),
+            Err(e) => {
+                return Ok(ToolOutput::failure(format!(
+                    "the command did not start: {e}"
+                )))
+            }
         };
+        // Without a container, what the command started has to be ended with it.
+        let group = child.id();
+        let end = || group.into_iter().for_each(colony_exec::native::kill_group);
         let run = async {
             let ((stdout, more_out), (stderr, more_err)) =
                 tokio::join!(capped(child.stdout.take()), capped(child.stderr.take()));
             (stdout, stderr, more_out || more_err)
         };
         let Ok((stdout, stderr, truncated)) = tokio::time::timeout(self.timeout, run).await else {
+            end();
             let _ = child.kill().await;
             return Ok(ToolOutput::failure(format!(
                 "stopped: the command ran past {}s",
@@ -310,6 +330,7 @@ impl Tool for ContainerShell {
         };
         if truncated {
             // The rest is not read, so the command may be blocked writing it.
+            end();
             let _ = child.kill().await;
         }
         let code = child.wait().await.ok().and_then(|s| s.code());

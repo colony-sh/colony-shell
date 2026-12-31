@@ -7,7 +7,10 @@ use colony_tuple::EventLog;
 use serde_json::json;
 
 use super::scout::{watch, REPO_UNWATCHED, SCOUT_REQUESTED, STAGED_MAX};
-use super::{file, git, Filing, Item, Work, APPROVE, DROP, MERGE, RETRY, REVISE, START};
+use super::{
+    file, git, is_native, set_native, Filing, Item, Work, APPROVE, DROP, MERGE, RETRY, REVISE,
+    START,
+};
 use crate::agents::{answer_ask, local_time};
 use crate::builtins::BuiltinResult;
 use crate::heartbeat::parse_duration;
@@ -33,7 +36,10 @@ factory watch [<dir>] [--every <dur>] [--base <branch>] [--image <image>]
                           have the scout look through a repository's GitHub issues, failing
                           CI and TODOs, every day unless you say otherwise, and stage work
 factory scout [<dir>]     have it look now
-factory unwatch [<dir>]   stop it looking there";
+factory unwatch [<dir>]   stop it looking there
+factory native [on|off]   run its agents and checks on this Mac, with the tools installed here,
+                          instead of in containers. Each command is in a sandbox that can
+                          write only to a copy of the project. Says which it is without a word";
 
 /// `factory new|list|show|approve|merge|retry|revise|drop`. `actor` is who the log records.
 pub fn builtin_factory(args: &[String], actor: &str, cwd: &Path) -> BuiltinResult {
@@ -48,6 +54,7 @@ pub fn builtin_factory(args: &[String], actor: &str, cwd: &Path) -> BuiltinResul
             "watch" => cmd_watch(&log, rest, actor, cwd),
             "scout" => tell_scout(&log, rest, actor, cwd, SCOUT_REQUESTED),
             "unwatch" => tell_scout(&log, rest, actor, cwd, REPO_UNWATCHED),
+            "native" => cmd_native(&log, rest, actor),
             START | APPROVE | MERGE | RETRY | REVISE | DROP => cmd_answer(&log, sub, rest, actor),
             "help" | "--help" | "-h" => {
                 println!("{HELP}");
@@ -164,6 +171,29 @@ fn tell_scout(
             "looking"
         } else {
             "no longer watched"
+        }
+    );
+    Ok(())
+}
+
+fn cmd_native(log: &EventLog, args: &[String], actor: &str) -> Result<(), String> {
+    let native = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => is_native(log)?,
+        ["on"] => set_native(log, actor, true).map(|_| true)?,
+        ["off"] => set_native(log, actor, false).map(|_| false)?,
+        _ => return Err("usage: factory native [on|off]".to_string()),
+    };
+    println!(
+        "The factory runs {}.{}",
+        if native {
+            "on this Mac, with the tools installed here"
+        } else {
+            "in containers"
+        },
+        if args.is_empty() {
+            ""
+        } else {
+            " What is running now ends where it started."
         }
     );
     Ok(())

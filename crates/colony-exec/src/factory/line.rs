@@ -16,6 +16,7 @@ use crate::agents::{
     REPORTS_VIEW, REPORT_POSTED,
 };
 use crate::heartbeat::{run_job, Job, JobResult, SecurityMode};
+use crate::native::{NATIVE, NOTE};
 use crate::sandbox::{Sandbox, DEFAULT_IMAGE};
 
 /// Who the log says moved it.
@@ -327,7 +328,7 @@ fn start(
             State::Plan => plan(&log, &on),
             State::Build => build(&log, &on),
             State::Verify => verify(&log, &on),
-            _ => merge(&on),
+            _ => merge(&log, &on),
         };
         let moved = match next {
             Ok(next) if next.to == Some(State::Merged) => merged(&log, &on, next),
@@ -642,11 +643,16 @@ pub(super) fn job(
     read: &[&str],
     patch: bool,
 ) -> Result<JobResult, String> {
+    let image = super::image(log, filing)?;
     let job = Job {
         dir: dir.0.clone(),
-        image: filing.image.clone(),
         grants: filing.grants.clone(),
-        system: station.system.to_string(),
+        system: if image == NATIVE {
+            station.system.replace("/work", "$COLONY_WORK") + NOTE
+        } else {
+            station.system.to_string()
+        },
+        image,
         brief,
         read: read.iter().map(ToString::to_string).collect(),
         patch,
@@ -832,7 +838,7 @@ fn build(log: &EventLog, item: &Item) -> Result<Next, String> {
         &Address::local(Scope::WorkDiff(item.id)),
         json!({ "content": cut(&tree.diff(base, false)?, DIFF_MAX) }),
     )?;
-    Ok(match failed_checks(item, plan, &tree, &head)? {
+    Ok(match failed_checks(log, item, plan, &tree, &head)? {
         None => Next {
             commit: Some(head),
             ..Next::on(
@@ -869,6 +875,7 @@ pub(super) fn builder_brief(item: &Item, plan: &Plan) -> String {
 /// Run the plan's checks on `commit` in a fresh container. `None`: all passed. Otherwise
 /// why not, in short and in full.
 fn failed_checks(
+    log: &EventLog,
     item: &Item,
     plan: &Plan,
     tree: &super::git::Tree,
@@ -880,8 +887,8 @@ fn failed_checks(
         return Ok(Some(("conflict markers are left".to_string(), feedback)));
     }
     let dir = Export::of(item, &tree.dir, commit)?;
-    let Filing { image, grants, .. } = &item.filing;
-    let sandbox = Sandbox::start(CHECKS, item.id, image, &dir.0, grants)?;
+    let image = super::image(log, &item.filing)?;
+    let sandbox = Sandbox::start(CHECKS, item.id, &image, &dir.0, &item.filing.grants)?;
     let results: Result<Vec<_>, String> = plan
         .checks
         .iter()
@@ -1047,7 +1054,7 @@ fn already_merged(item: &Item) -> Option<Next> {
     Some(Next::on(State::Merged, why))
 }
 
-fn merge(item: &Item) -> Result<Next, String> {
+fn merge(log: &EventLog, item: &Item) -> Result<Next, String> {
     if let Some(next) = already_merged(item) {
         return Ok(next);
     }
@@ -1071,7 +1078,7 @@ fn merge(item: &Item) -> Result<Next, String> {
     let head = tree.head()?;
     // Not the commit you were shown: base came in, now or before the daemon last stopped.
     if head != *commit {
-        if let Some((why, feedback)) = failed_checks(item, plan, &tree, &head)? {
+        if let Some((why, feedback)) = failed_checks(log, item, plan, &tree, &head)? {
             let feedback =
                 format!("{base} has moved on. With its changes merged in:\n\n{feedback}");
             let why = format!("with {base} merged in, {why}");
