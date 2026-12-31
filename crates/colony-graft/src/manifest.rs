@@ -128,7 +128,7 @@ pub struct Lock {
     /// The maker's commit, with `+changes` when it had uncommitted ones.
     pub commit: String,
     pub open: Vec<String>,
-    /// Path to [`print_of`] its content.
+    /// Path to the SHA-256 of its content, then ` exec` when the file can be run.
     pub files: BTreeMap<String, String>,
 }
 
