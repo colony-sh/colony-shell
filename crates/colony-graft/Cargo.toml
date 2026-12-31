@@ -1,0 +1,19 @@
+[package]
+name = "colony-graft"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lets Colony carry its own source, hand out a copy and check what a copy changed"
+
+[dependencies]
+flate2 = "1"
+hex = "0.4"
+serde.workspace = true
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+thiserror.workspace = true
+toml = "0.8"

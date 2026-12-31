@@ -1687,6 +1687,7 @@ dependencies = [
  "colony-context",
  "colony-debug",
  "colony-expand",
+ "colony-graft",
  "colony-history",
  "colony-panel",
  "colony-parser",
@@ -1810,6 +1811,20 @@ version = "0.1.0"
 dependencies = [
  "colony-panel",
  "serde_json",
+]
+
+[[package]]
+name = "colony-graft"
+version = "0.4.2"
+dependencies = [
+ "flate2",
+ "hex",
+ "serde",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror 1.0.69",
+ "toml",
 ]
 
 [[package]]
@@ -2064,6 +2079,7 @@ dependencies = [
  "colony-exec",
  "colony-expand",
  "colony-filetree",
+ "colony-graft",
  "colony-history",
  "colony-panel",
  "colony-parser",

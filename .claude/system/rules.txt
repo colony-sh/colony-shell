@@ -118,3 +118,8 @@
 74. Git shell-outs (git branch, git status) are cached with 500ms TTL via parking_lot::Mutex
 75. Cache key is (cwd, timestamp) - invalidated on directory change or TTL expiry
 76. PromptComponent trait takes &self, so interior mutability required for caching
+
+## Graft
+
+77. Give every copy of Colony its own target directory. Cargo names a workspace member's build by its path inside the workspace and judges it by file times, so two copies that share CARGO_TARGET_DIR can hand each other stale code with no warning
+78. GRAFT.toml lists what a copy may change. Anything new is protected until it is listed there, and a path is opened only in a change of its own
