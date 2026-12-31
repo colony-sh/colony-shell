@@ -17,12 +17,13 @@
 //! | `agents` | | every agent: `{name, state, every_secs, on_work, next_beat, runs, image, grants, open_asks, notes, proposed_notes, messages}` |
 //! | `feed` | | what the viewport shows: `{needs_you, feed}` |
 //! | `open` | `{address}` | `{text}` for an output or diff, else `{json}` |
+//! | `session` | `{address, after?}` | a run's session, live or ended: `{entries, next, more, live, private, from_log}`; the next read's `after` is `next`. See [`crate::heartbeat::session`] |
 //! | `answer` | `{ask, answer}` | `{seq}`; the log names the answer's actor `ade`. A proposed note's address takes `keep` or `drop` |
 //! | `dismiss` | `{address}` | `{seq}`; puts an ask or a proposed note aside unanswered, or the reports about a run or a piece of work |
 //! | `pause`, `resume`, `retire` | `{agent}` | `{seq}`, as the shell's `agent pause`, `agent resume` and `agent retire` |
 //! | `run` | `{agent}` | `{seq}`; a sleeping agent's next beat fires now |
 //! | `message` | `{agent, message}` | `{seq}`; its next run's prompt ends with the message |
-//! | `work` | | every piece of work on the factory line, newest first, with its history |
+//! | `work` | | every piece of work on the factory line, newest first, with its history and the runs of agents on it |
 //! | `file` | `{repo, title, brief?, factory?}` | `{id, address}`; files a piece of work, on the branch checked out in `repo`. `factory` is `software` unless it says `marketing` or `content` |
 //! | `chat` | | the coordinator: `{messages, directions, dashboards, thinking}` |
 //! | `say` | `{text, project?}` | `{id}`; the coordinator answers in `chat` |
@@ -264,6 +265,12 @@ fn handle(log: &EventLog, method: &str, params: &Value) -> Result<Value, String>
                 None => Err(format!("nothing at {addr}")),
             }
         }
+        "session" => {
+            let run = text("address")?
+                .parse()
+                .map_err(|e: colony_tuple::AddressError| e.to_string())?;
+            crate::heartbeat::session::read(log, &run, params["after"].as_u64().unwrap_or(0))
+        }
         "answer" => {
             let seq = answer_ask(log, "ade", text("ask")?, text("answer")?)?;
             Ok(json!({ "seq": seq }))
@@ -408,6 +415,10 @@ mod tests {
         assert!(handle(&log, "run", &json!({}))
             .unwrap_err()
             .contains("needs a string 'agent'"));
+        let not_a_run = json!({"address": "colony://local/agent/a"});
+        assert!(handle(&log, "session", &not_a_run)
+            .unwrap_err()
+            .contains("is not a run"));
         assert!(handle(&log, "open", &json!({}))
             .unwrap_err()
             .contains("'address'"));

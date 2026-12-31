@@ -2106,6 +2106,22 @@
         "Started 2026-12-30: design approved by the human, https://claude.ai/artifact/NnwLzvUwX7gc3UYocCAb6B",
         "Step 1 of 5 done 2026-12-30: carry, eject, check, sign"
       ]
+    },
+    {
+      "id": "F105",
+      "name": "Agent sessions",
+      "description": "What a named agent was told, said, asked its tools and got back in a run, written as it happens to ~/.colony/agents/<name>/sessions/run-<n>.jsonl (mode 0600), never to the event log. The ADE method session reads it live or afterwards, and work lists the runs of agents on each piece of work. A run from before has what the log holds of it. A private run has no session.",
+      "status": "complete",
+      "priority": 1,
+      "dependencies": [
+        "F086",
+        "F097",
+        "F098"
+      ],
+      "notes": [
+        "Started 2026-12-31: asked by the human, who wants to see the factory's actual agent sessions",
+        "Completed 2026-12-31: BATS 78 3/3 (new). Not deployed to the soak binaries"
+      ]
     }
   ]
 }
