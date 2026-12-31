@@ -133,8 +133,10 @@ PY
     echo 30 > "$work/ollama/delay"
     ade '{"id": 1, "method": "say", "params": {"text": "slow"}}' > /dev/null
     for _ in $(seq 100); do grep -q '"slow\|slow\\n' "$work/ollama/requests.jsonl" && break; sleep 0.1; done
-    kill -KILL "$(cat "$HOME/.colony/events/router.pid")"
-    sleep 0.5
+    pid="$(cat "$HOME/.colony/events/router.pid")"
+    kill -KILL "$pid"
+    # A killed process can linger until init reaps it, and until then it counts as running.
+    for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
     echo 0 > "$work/ollama/delay"
     echo '["Back again"]' > "$work/ollama/script"
     rm -f "$work/ollama/served"

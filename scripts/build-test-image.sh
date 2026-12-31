@@ -7,7 +7,7 @@ set -euo pipefail
 
 podman build -q --network host -t localhost/colony-run:latest -f - "$1" <<'IMAGE'
 FROM docker.io/library/ubuntu:24.04
-RUN apt-get update -qq && apt-get install -y -qq git python3 ca-certificates libssl3t64 >/dev/null
+RUN mkdir /work && apt-get update -qq && apt-get install -y -qq git python3 ca-certificates libssl3t64 >/dev/null
 COPY colony colony-events /usr/local/bin/
 WORKDIR /work
 CMD ["sleep", "infinity"]

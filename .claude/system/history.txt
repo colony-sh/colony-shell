@@ -2414,3 +2414,4 @@
 [2026-12-30 23:45] FIX: F103 the model found that a daemon stopped between moving main and logging it did the merge again, and could send landed work back to build. recover() and merge() now look first whether main has the branch
 [2026-12-30 23:45] DECISION: F103 TLC 1.7.4, by checksum: the 1.8.0 release's file is replaced from time to time. A model has Break = "none"; Break = "<Rule>" must break that rule, or the rule says nothing
 [2026-12-30 23:45] DECISION: F103 the end-to-end factory tests run in CI on an image made from the job's own binaries, as root, and each test's log is checked against the model
+[2026-12-31 00:45] FIX: F103 the CI job for the end-to-end factory tests failed: the test image had no /work of its own, so podman made one that the run's user could not write to. The image script now makes it. The chat test now waits until a killed daemon is really gone
