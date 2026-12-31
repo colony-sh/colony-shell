@@ -2090,7 +2090,8 @@
       ],
       "notes": [
         "Started 2026-12-30: design approved by the human, one pull request per step",
-        "Step 1 done 2026-12-30: the line's model, the CI checks and the two faults the model found"
+        "Step 1 done 2026-12-30: the line's model, the CI checks and the two faults the model found",
+        "Step 2 done 2026-12-31: the scenarios are repeated on the combined commit when main has moved before a merge"
       ]
     },
     {

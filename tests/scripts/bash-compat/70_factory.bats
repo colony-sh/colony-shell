@@ -187,8 +187,9 @@ PY
     [ -z "$("$COLONY_PODMAN" ps -aq --filter "name=$(q "SELECT json_extract(data, '$.container') FROM events WHERE kind = 'ContainerStarted' AND subject LIKE '%builder/run/1'")")" ]
 }
 
-@test "main moving on is merged in and checked again; a checkout in the way asks again" {
-    script "$PLAN" 'HEADLINE: p' 'echo "echo hello \$*" > greet.sh; echo new > notes.txt' 'HEADLINE: b' 'true' "$PASSED"
+@test "main moving on is merged in, checked and verified again; a checkout in the way asks again" {
+    script "$PLAN" 'HEADLINE: p' 'echo "echo hello \$*" > greet.sh; echo new > notes.txt' 'HEADLINE: b' 'true' "$PASSED" \
+        'cat other.txt' "$PASSED"
     "$COLONY" -c 'factory new Greet by name'
     at plan_gate
     "$COLONY" -c 'factory approve 1'
@@ -203,12 +204,65 @@ PY
     [ "$(cat notes.txt)" = mine ]
     run "$COLONY" -c 'factory show 1'
     [[ "$output" == *"git would not move main"* ]]
+    [ "$(verified)" = 2 ]
     rm notes.txt
     "$COLONY" -c 'factory merge 1'
     at merged
     [ "$(cat notes.txt)" = new ]
     [ "$(cat other.txt)" = other ]
     [ "$(cat greet.sh)" = 'echo hello $*' ]
+    # Nothing had changed since the scenarios last passed.
+    [ "$(verified)" = 2 ]
+}
+
+# How often the verifier ran.
+verified() { q "SELECT COUNT(*) FROM events WHERE kind = 'ContainerStarted' AND subject LIKE '%factory-verifier/run/%'"; }
+
+other() {
+    echo "$1" > "$1.txt"
+    git add "$1.txt"
+    git commit -qm "$1"
+}
+
+@test "a scenario that fails with main's changes sends the work back, and it asks again" {
+    script "$PLAN" 'HEADLINE: p' 'echo "echo hello \$*" > greet.sh' 'HEADLINE: b' 'true' "$PASSED" \
+        'true' $'SCENARIO 1: FAIL - other.txt got in the way\nSCENARIO 2: PASS - x\nSCENARIO 3: PASS - x' \
+        'echo fixed > fix.txt' 'HEADLINE: b2' 'true' "$PASSED"
+    "$COLONY" -c 'factory new Greet by name'
+    at plan_gate
+    "$COLONY" -c 'factory approve 1'
+    at merge_gate
+    other other
+    "$COLONY" -c 'factory merge 1'
+    for _ in $(seq 600); do [ "$(q "SELECT COUNT(*) FROM events WHERE kind = 'WorkMoved' AND json_extract(data, '$.to') = 'merge_gate'")" = 2 ] && break; sleep 0.1; done
+    at merge_gate
+    [ "$(git log -1 --format=%s)" = other ]
+    [ "$(verified)" = 3 ]
+    "$COLONY" -c 'factory merge 1'
+    at merged
+    [ "$(cat fix.txt)" = fixed ]
+}
+
+@test "main moving again while the scenarios are repeated asks again, not for ever" {
+    script "$PLAN" 'HEADLINE: p' 'echo "echo hello \$*" > greet.sh' 'HEADLINE: b' 'true' "$PASSED" \
+        'sleep 5' "$PASSED" 'true' "$PASSED"
+    "$COLONY" -c 'factory new Greet by name'
+    at plan_gate
+    "$COLONY" -c 'factory approve 1'
+    at merge_gate
+    other one
+    "$COLONY" -c 'factory merge 1'
+    for _ in $(seq 300); do [ "$(verified)" = 2 ] && break; sleep 0.1; done
+    other two
+    for _ in $(seq 300); do [ "$(q "SELECT COUNT(*) FROM events WHERE kind = 'WorkMoved' AND json_extract(data, '$.to') = 'merge_gate'")" = 2 ] && break; sleep 0.1; done
+    at merge_gate
+    run "$COLONY" -c 'factory show 1'
+    [[ "$output" == *"main moved again"* ]]
+    [ "$(git log -1 --format=%s)" = two ]
+    "$COLONY" -c 'factory merge 1'
+    at merged
+    [ "$(verified)" = 3 ]
+    [ "$(cat one.txt two.txt greet.sh)" = $'one\ntwo\necho hello $*' ]
 }
 
 @test "a plan approved after a leftover commit is built, not taken for built" {

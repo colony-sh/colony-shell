@@ -969,6 +969,10 @@ fn verify(log: &EventLog, item: &Item) -> Result<Next, String> {
         "\n\n# Change\n\n{}",
         tree.diff(&item.filing.base, true)?
     ));
+    if item.again {
+        let why = format!("all {total} scenarios passed again");
+        return Ok(Next::on(State::Merge, why));
+    }
     Ok(Next {
         note: Some(note),
         ..Next::on(State::MergeGate, format!("all {total} scenarios passed"))
@@ -1077,6 +1081,26 @@ fn merge(item: &Item) -> Result<Next, String> {
             let why = format!("with {base} merged in, {why}");
             return Ok(Next::rebuild(why, feedback, Some(head)));
         }
+    }
+    if item.verified.as_ref() != Some(&head) {
+        // Once for each yes, or a busy branch would keep the verifier on it for ever.
+        if item.again {
+            return Ok(Next {
+                note: Some(format!(
+                    "{base} moved while the scenarios were acted out again. The checks passed \
+                     with its changes merged in. Answer merge to act them out once more and merge."
+                )),
+                commit: Some(head),
+                ..Next::on(State::MergeGate, format!("{base} moved again"))
+            });
+        }
+        return Ok(Next {
+            commit: Some(head),
+            ..Next::on(
+                State::Verify,
+                format!("{base} has moved on: the checks passed with its changes merged in"),
+            )
+        });
     }
     if let Err(why) = tree.fast_forward(base) {
         return Ok(Next {

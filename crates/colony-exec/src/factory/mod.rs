@@ -25,7 +25,7 @@
 //! - The daemon runs the plan's checks itself, in a fresh container, on the commit.
 //! - The builder is never told the scenarios, only what the verifier saw when one failed.
 //! - Your branch moves only when you answer `merge`, and only by fast-forward to a commit
-//!   whose checks passed with your branch already merged in.
+//!   whose checks and scenarios passed with your branch already merged in.
 
 pub mod chat;
 mod cli;
@@ -274,6 +274,10 @@ pub struct Item {
     pub(crate) revisions: Vec<String>,
     /// The branch's last commit the line knows of.
     pub commit: Option<String>,
+    /// The commit every scenario last passed on.
+    verified: Option<String>,
+    /// You said merge, base had moved, and the scenarios are acted out again on the result.
+    again: bool,
     /// What the gate shows you.
     pub note: String,
     /// Failed steps since you last answered.
@@ -377,6 +381,8 @@ impl Work {
                 feedback: String::new(),
                 revisions: Vec::new(),
                 commit: None,
+                verified: None,
+                again: false,
                 note: String::new(),
                 fails: 0,
                 then: State::Plan,
@@ -487,6 +493,15 @@ impl Item {
         }
         if m.commit.is_some() {
             self.commit = m.commit;
+        }
+        match (m.from, m.to) {
+            (State::Verify, State::MergeGate | State::Merge) => {
+                self.verified.clone_from(&self.commit);
+            }
+            (State::Merge, State::Verify) => self.again = true,
+            // Your yes was for that change. It does not carry over to another.
+            (_, State::Plan | State::Build | State::MergeGate) => self.again = false,
+            _ => {}
         }
         self.note = m.note.unwrap_or_default();
         self.then = m.then.unwrap_or(m.to);
