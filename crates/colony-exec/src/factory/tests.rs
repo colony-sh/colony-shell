@@ -2,7 +2,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::line::{builder_brief, read_plan, read_verdicts, station, with_claims};
+use super::line::{builder_brief, read_plan, read_verdicts, request, station, with_claims};
 use super::*;
 use crate::agents::answer_ask;
 
@@ -330,6 +330,29 @@ fn a_plan_for_writing_always_has_its_claims_looked_up() {
     assert_eq!(once.scenarios.len(), 2);
     assert!(once.scenarios[1].contains("Look up each one"));
     assert_eq!(with_claims(Factory::Content, once.clone()), once);
+}
+
+#[test]
+fn what_you_ask_to_change_is_part_of_the_request() {
+    let (dir, log) = log();
+    let repo = repo(dir.path());
+    file(&log, "me", Filing::new(&repo, "t")).unwrap();
+    let failed =
+        json!({"from": "plan", "to": "plan", "why": "w", "failed": true, "feedback": "not yours"});
+    moved(&log, failed);
+    for (to, words) in [
+        ("plan_gate", "The price is 9"),
+        ("merge_gate", "Name the button"),
+    ] {
+        moved(&log, json!({"from": "plan", "to": to, "why": "w"}));
+        moved(
+            &log,
+            json!({"from": to, "to": "plan", "why": "w", "feedback": words}),
+        );
+    }
+    let asked = request(&item(&log));
+    assert!(asked.contains("The price is 9") && asked.contains("Name the button"));
+    assert!(!asked.contains("not yours"));
 }
 
 /// A patch as a station's container makes it.
