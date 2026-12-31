@@ -2428,3 +2428,4 @@
 [2026-12-31 14:40] DECISION: F106 one setting for the whole factory, in the log (FactoryPlaced), not one per filing: work already filed moves with it, and no image has to be kept for the coordinator or the scout
 [2026-12-31 14:40] DECISION: F106 native is not bare: every command is in sandbox-exec. Reads of the home directory are what the login shell's PATH leads to, worked out at each start, so there is no list of tools to keep up
 [2026-12-31 14:40] DECISION: F106 where a step runs is not in the TLA+ model, and no state or move changed, so specs/factory is as it was
+[2026-12-31 15:05] FIX: F106 a builtin whose redirect failed (echo x > /no/such/file) left copies of the shell's output open, so whoever read it waited for every background command started later. Found by the native end-to-end test: a builder's tool call hung behind a server it had left running
