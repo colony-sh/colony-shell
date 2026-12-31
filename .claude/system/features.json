@@ -2117,7 +2117,8 @@
         "F097"
       ],
       "notes": [
-        "Started 2026-12-31: asked by the human, so the factory can work on projects whose tools are not in the image (Blood)"
+        "Started 2026-12-31: asked by the human, so the factory can work on projects whose tools are not in the image (Blood)",
+        "Built 2026-12-31: engine and the board's picker. Tested on a Mac with a fake model; not run on a real model, not deployed"
       ]
     }
   ]
