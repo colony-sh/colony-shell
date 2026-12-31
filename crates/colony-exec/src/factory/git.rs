@@ -156,6 +156,19 @@ impl Tree {
         text(&self.dir, &["rev-list", "--count", &range]).map(|n| n != "0")
     }
 
+    /// Whether all of the branch is in `base` already.
+    pub fn landed(&self, base: &str) -> bool {
+        let branch = format!("refs/heads/{}", self.branch);
+        let base = format!("refs/heads/{base}");
+        text(&self.repo, &["merge-base", "--is-ancestor", &branch, &base]).is_ok()
+    }
+
+    /// The branch's last commit, when an earlier step left it a change.
+    pub fn leftover(&self, base: &str) -> Option<String> {
+        let made = self.dir.join(".git").exists() && self.ahead_of(base).ok()?;
+        made.then(|| self.head().ok()).flatten()
+    }
+
     /// Whether `base` has commits the branch does not.
     pub fn behind(&self, base: &str) -> Result<bool, String> {
         let range = format!("HEAD..refs/heads/{base}");

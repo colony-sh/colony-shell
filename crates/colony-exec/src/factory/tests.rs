@@ -388,7 +388,10 @@ fn a_patch_is_committed_on_a_branch_and_merged_by_fast_forward() {
         &work,
         "printf 'a\\0b' > bin; mkdir -p d out; echo x > 'd/new file'; echo junk > out/x; rm a.txt",
     );
+    assert_eq!(tree.leftover("main"), None);
     tree.commit_patch(&change, "change").unwrap();
+    assert_eq!(tree.leftover("main"), tree.head().ok());
+    assert!(!tree.landed("main"));
     assert_eq!(
         sh(&tree.dir, "git show --name-status --format= HEAD"),
         "D\ta.txt\nA\tbin\nA\td/new file"
@@ -402,6 +405,7 @@ fn a_patch_is_committed_on_a_branch_and_merged_by_fast_forward() {
     assert_eq!(std::fs::read(repo.join("bin")).unwrap(), b"mine");
     std::fs::remove_file(repo.join("bin")).unwrap();
     tree.fast_forward("main").unwrap();
+    assert!(tree.landed("main"));
     assert!(!repo.join("a.txt").exists());
     tree.remove(true);
     assert_eq!(

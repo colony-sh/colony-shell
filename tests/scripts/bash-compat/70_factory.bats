@@ -13,7 +13,9 @@ setup() {
     work="$(mktemp -d "$BATS_TEST_DIRNAME/../../../target/bats-XXXXXX")"
     work="$(cd "$work" && pwd -P)"
     mkdir -p "$work/home" "$work/project" "$work/ollama"
-    printf '#!/bin/sh\nHOME=%q exec %q "$@"\n' "$HOME" "$(command -v podman)" > "$work/podman"
+    # With $work/no-checks there, the containers the daemon runs checks in do not start.
+    printf '#!/bin/sh\n[ -e %q ] && case "$*" in run*factory-checks*) echo "no space" >&2; exit 125 ;; esac\nHOME=%q exec %q "$@"\n' \
+        "$work/no-checks" "$HOME" "$(command -v podman)" > "$work/podman"
     chmod +x "$work/podman"
     export COLONY_PODMAN="$work/podman"
     python3 -I "$BATS_TEST_DIRNAME/fake_ollama.py" "$work/ollama" &
@@ -45,12 +47,19 @@ stop_daemon() {
 teardown() {
     stop_daemon KILL
     kill "$ollama_pid" 2>/dev/null || true
+    # What the line did is something its TLA+ model allows.
+    local fits=0
+    if [ -n "$TLA_JAR" ]; then
+        python3 -I "$BATS_TEST_DIRNAME/../../../scripts/check-factory-log.py" "$HOME/.config/colony/tuple-space.db" || fits=1
+    fi
     # Whatever a killed daemon left: only this test's log names these.
     q "SELECT json_extract(data, '$.container') FROM events WHERE kind = 'ContainerStarted'" | while read -r c; do
         "$COLONY_PODMAN" rm -f -t 0 "$c" "$c-proxy" >/dev/null 2>&1 || true
         "$COLONY_PODMAN" network rm -f "$c-net" >/dev/null 2>&1 || true
     done
+    cd /
     rm -rf "$work"
+    return "$fits"
 }
 
 q() { sqlite3 "$HOME/.config/colony/tuple-space.db" "$1"; }
@@ -200,6 +209,49 @@ PY
     [ "$(cat notes.txt)" = new ]
     [ "$(cat other.txt)" = other ]
     [ "$(cat greet.sh)" = 'echo hello $*' ]
+}
+
+@test "a plan approved after a leftover commit is built, not taken for built" {
+    script "$PLAN" 'HEADLINE: p' 'echo "echo hello Ann" > greet.sh' 'HEADLINE: b1' \
+        "$PLAN" 'HEADLINE: p2' 'echo "echo hello \$*" > greet.sh' 'HEADLINE: b2' 'true' "$PASSED"
+    touch "$work/no-checks"
+    "$COLONY" -c 'factory new Greet by name'
+    at plan_gate
+    "$COLONY" -c 'factory approve 1'
+    at stuck
+    # The builder ran once: the retries only had its commit to check.
+    [ "$(q "SELECT COUNT(*) FROM events WHERE kind = 'ContainerStarted' AND subject LIKE '%factory-builder/run/%'")" = 1 ]
+    rm "$work/no-checks"
+    "$COLONY" -c 'factory revise 1 greet anyone'
+    at plan_gate
+    "$COLONY" -c 'factory approve 1'
+    at merge_gate
+    [ "$(q "SELECT COUNT(*) FROM events WHERE kind = 'ContainerStarted' AND subject LIKE '%factory-builder/run/%'")" = 2 ]
+    [ "$(git show factory/1:greet.sh)" = 'echo hello $*' ]
+}
+
+@test "a merge the daemon did not live to record is recorded, not done again" {
+    script "$PLAN" 'HEADLINE: p' 'echo "echo hello \$*" > greet.sh' 'HEADLINE: b' 'true' "$PASSED"
+    "$COLONY" -c 'factory new Greet by name'
+    at plan_gate
+    "$COLONY" -c 'factory approve 1'
+    at merge_gate
+    stop_daemon KILL
+    # The log and main as they are when it stops right after main moved.
+    log() {
+        q "INSERT INTO events (at, actor, kind, subject, data) VALUES (strftime('%s','now') * 1000, 'daemon', '$1', 'colony://local/data/work/1$2', '$3')"
+    }
+    log AskAnswered /ask/2 '{"answer":"merge"}'
+    log WorkMoved '' '{"from":"merge_gate","to":"merge","why":"you approved the merge"}'
+    log WorkStarted '' '{"state":"merge","agent":"colonyd"}'
+    git merge -q --ff-only factory/1
+    # Main moves on, and the checks would fail there.
+    echo 'echo nothing' > greet.sh
+    git commit -qam 'mine'
+    "$COLONY" -c 'on --daemon start' >/dev/null
+    at merged
+    [ "$(git log -1 --format=%s)" = mine ]
+    [ "$(q "SELECT COUNT(*) FROM events WHERE kind = 'ReportPosted' AND data LIKE '%Merged: %'")" = 1 ]
 }
 
 @test "work that keeps failing stops and asks; revise and drop answer it" {

@@ -77,6 +77,13 @@ jobs:
           path: target/release/colony
           retention-days: 1
 
+      - name: Upload the daemon
+        uses: actions/upload-artifact@v4
+        with:
+          name: colony-events-release
+          path: target/release/colony-events
+          retention-days: 1
+
       - name: Upload target cache for dependent jobs
         uses: actions/upload-artifact@v4
         with:
@@ -260,6 +267,58 @@ jobs:
           name: bats-results
           path: bats-results.tap
           if-no-files-found: ignore
+
+  models:
+    name: TLA+ models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get TLC
+        run: scripts/get-tlc.sh "$RUNNER_TEMP/tla2tools.jar"
+
+      - name: Check the factory line's model
+        env:
+          TLA_JAR: ${{ runner.temp }}/tla2tools.jar
+          TLA_HEAP: 4g
+          TLA_SECS: 600
+        run: |
+          crates/colony-exec/src/factory/check-model.sh specs/factory/Factory.tla
+          crates/colony-exec/src/factory/check-model.sh specs/factory/Factory.tla specs/factory/Two.cfg
+
+  factory:
+    name: Factory, end to end
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download release binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: colony*-release
+          merge-multiple: true
+          path: target/release
+
+      - name: Get TLC
+        run: scripts/get-tlc.sh "$RUNNER_TEMP/tla2tools.jar"
+
+      - name: Build the run image from these binaries
+        run: |
+          chmod +x target/release/colony target/release/colony-events
+          sudo scripts/build-test-image.sh target/release
+
+      - name: Install BATS
+        run: |
+          git clone --depth 1 https://github.com/bats-core/bats-core.git /tmp/bats-core
+          sudo /tmp/bats-core/install.sh /usr/local
+
+      # As root: the runs' containers map their users to a range the runner's user has not.
+      # Each test's log is then checked against the model.
+      - name: Run the line
+        run: |
+          sudo env "PATH=$PATH" HOME=/root "COLONY_BIN=$PWD/target/release/colony" \
+            "TLA_JAR=$RUNNER_TEMP/tla2tools.jar" bats tests/scripts/bash-compat/{70_factory,71_factory_chat,73_projects,74_writing_factories}.bats
 
   audit:
     name: Spec Adherence Audit

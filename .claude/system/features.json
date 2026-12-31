@@ -2080,6 +2080,20 @@
       ]
     },
     {
+      "id": "F103",
+      "name": "TLA+ in the factory",
+      "description": "The factory line has a TLA+ model, specs/factory, checked in CI together with the logs its end-to-end tests make. Every rule of a model must fail when the model is broken on purpose. Later steps: scenarios again when main has moved, a model in every software plan, built code checked against it, and a record of what models catch.",
+      "status": "in_progress",
+      "priority": 1,
+      "dependencies": [
+        "F097"
+      ],
+      "notes": [
+        "Started 2026-12-30: design approved by the human, one pull request per step",
+        "Step 1 done 2026-12-30: the line's model, the CI checks and the two faults the model found"
+      ]
+    },
+    {
       "id": "F104",
       "name": "Graft: Colony carries its own source",
       "description": "The colony-graft crate and the graft builtin. A release build packs the source git tracks, less what GRAFT.toml leaves out, into the colony binary. graft eject writes it to a new git repository; graft check compares a copy with GRAFT.lock, the hash of every shipped file, and refuses a copy that changed anything outside the open paths; graft sign signs that list with an SSH key. What judges a copy is the source the running colony carries, never the copy. Open for now: the prompt's and sidebar's pieces, the prompt's list, and changes/. F103 is left for the TLA+ work. Steps to come: the factory changes a copy behind the same guard, a copy takes a signed release, install and go back.",

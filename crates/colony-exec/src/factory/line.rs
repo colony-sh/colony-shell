@@ -366,12 +366,17 @@ fn create(log: &EventLog, station: &Station) -> Result<(), String> {
 }
 
 /// Release all work that was being done when the last daemon stopped. Call it when the
-/// daemon starts, after [`crate::heartbeat::recover`].
+/// daemon starts, after [`crate::heartbeat::recover`]. A merge that had already moved the
+/// branch is recorded as merged, not done again.
 pub fn recover(log: &EventLog) -> Result<(), String> {
     let work = Work::from_log(log)?;
     scout::recover(log, &work)?;
     for item in work.iter().filter(|i| i.active.is_some()) {
         Sandbox::named(CHECKS, item.id).remove();
+        if let Some(next) = already_merged(item) {
+            merged(log, item, next)?;
+            continue;
+        }
         append(
             log,
             WORK_RELEASED,
@@ -491,7 +496,16 @@ fn gate(log: &EventLog, item: &Item) -> Result<(), String> {
     }
     match answer.as_str() {
         START => move_to(log, item, Next::on(State::Plan, "you started it")),
-        APPROVE => move_to(log, item, Next::on(State::Build, "you approved the plan")),
+        // A commit an earlier plan's builder left is where this plan's builder starts from,
+        // not its work.
+        APPROVE => move_to(
+            log,
+            item,
+            Next {
+                commit: tree_of(item).leftover(&item.filing.base),
+                ..Next::on(State::Build, "you approved the plan")
+            },
+        ),
         MERGE => move_to(log, item, Next::on(State::Merge, "you approved the merge")),
         RETRY => move_to(log, item, Next::on(item.then, "you asked for another try")),
         DROP => {
@@ -1024,7 +1038,19 @@ fn merged(log: &EventLog, item: &Item, next: Next) -> Result<(), String> {
     report(log, item, "Merged", why, ReportStatus::Fine, Vec::new())
 }
 
+/// The end of a merge that moved the branch and stopped before it was recorded.
+fn already_merged(item: &Item) -> Option<Next> {
+    if item.state != State::Merge || !tree_of(item).landed(&item.filing.base) {
+        return None;
+    }
+    let why = format!("{} already has it", item.filing.base);
+    Some(Next::on(State::Merged, why))
+}
+
 fn merge(item: &Item) -> Result<Next, String> {
+    if let Some(next) = already_merged(item) {
+        return Ok(next);
+    }
     let plan = item.plan.as_ref().ok_or("it has no plan")?;
     let commit = item.commit.as_ref().ok_or("it has no build")?;
     let base = &item.filing.base;
