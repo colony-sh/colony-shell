@@ -140,11 +140,15 @@ pub struct JobResult {
     pub files: Vec<Option<String>>,
     /// What it changed, as a git patch. Empty when it changed nothing.
     pub patch: Vec<u8>,
+    /// Why the run was stopped before it was done, if [`Job::patch`] has what it did until then.
+    pub cut_short: Option<String>,
 }
 
 /// Run a job as the next run of the named agent `name`, which must be sleeping. The run is
 /// logged and reported as a beat is, under the agent's own limits. A job cannot ask you
-/// anything: nothing resumes it. An error is a run that did not finish, already answered.
+/// anything: nothing resumes it. An error is a run that did not finish, already answered. One
+/// that was to hand back what it changed, and had changed something, is not an error: see
+/// [`JobResult::cut_short`].
 pub fn run_job(
     log: &EventLog,
     actor: &str,
@@ -180,7 +184,11 @@ pub fn run_job(
         run.status,
         HeartbeatStatus::Timeout | HeartbeatStatus::Error
     ) {
-        return Err(HeartbeatError::Agent(run.raw_output));
+        let why = HeartbeatError::Agent(run.raw_output.clone());
+        if result.patch.is_empty() {
+            return Err(why);
+        }
+        result.cut_short = Some(why.to_string());
     }
     result.text = run.raw_output;
     Ok(result)

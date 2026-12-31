@@ -135,8 +135,7 @@ async fn run_agent(
         status,
         findings,
         raw_output,
-        tokens_used: agent.usage_stats().total_input_tokens
-            + agent.usage_stats().total_output_tokens,
+        tokens_used: agent.usage_stats().total_tokens(),
         tool_calls: agent
             .tool_log()
             .iter()
@@ -152,12 +151,20 @@ async fn run_agent(
     })
 }
 
-/// Turn the model until it stops calling tools, runs out of tool calls or budget.
-/// Returns everything the model wrote.
+/// The share of its tokens or tool calls after which a run is told to finish.
+const WRAP_UP_AT: f64 = 0.8;
+/// What it is told, once.
+const WRAP_UP: &str = "You have used about four fifths of what this run may use, and it is \
+    stopped when the rest is gone. Start nothing new: finish what matters most, leave your \
+    files in a usable state and give your final answer.";
+
+/// Turn the model until it stops calling tools, runs out of tool calls or budget. Shortly
+/// before it runs out it is told so. Returns everything the model wrote.
 async fn turns(agent: &mut Agent, prompt: String) -> crate::Result<String> {
     let max_calls = agent.config().max_tool_calls.unwrap_or(u32::MAX);
     let mut input = prompt;
     let mut output = String::new();
+    let mut told = false;
     loop {
         let before = agent.tool_call_count();
         let text = agent.process_full(input).await?;
@@ -176,15 +183,24 @@ async fn turns(agent: &mut Agent, prompt: String) -> crate::Result<String> {
         {
             return Ok(output);
         }
-        // Only the tool results go back.
-        input = String::new();
+        // Only the tool results go back, except that once.
+        let near_the_end = agent.budget_warning() == BudgetWarning::Critical
+            || f64::from(agent.tool_call_count()) >= f64::from(max_calls) * WRAP_UP_AT;
+        input = if near_the_end && !told {
+            told = true;
+            WRAP_UP.to_string()
+        } else {
+            String::new()
+        };
     }
 }
 
 fn agent_config(config: &HeartbeatConfig) -> AgentConfig {
     AgentConfig {
         system_prompt: config.job.clone().unwrap_or_else(build_system_prompt),
-        token_budget: Some(TokenBudget::new(u64::from(config.token_budget))),
+        token_budget: Some(
+            TokenBudget::new(u64::from(config.token_budget)).with_thresholds(0.75, WRAP_UP_AT),
+        ),
         max_tool_calls: Some(config.max_tool_calls),
         echo_stream: false,
         // A job writes whole files in one tool call.
@@ -441,6 +457,105 @@ mod tests {
             .await
             .unwrap();
         assert!(!refused.success);
+    }
+
+    /// A provider that asks for one tool call every turn, uses `used` for it, and keeps the
+    /// text it was sent last.
+    struct Busy {
+        used: crate::RequestUsage,
+        said: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl crate::ModelProvider for Busy {
+        async fn complete(
+            &mut self,
+            request: crate::CompletionRequest,
+        ) -> crate::Result<crate::provider::CompletionStream> {
+            if let Some(crate::provider::MessageContent::Text(text)) =
+                request.messages.last().map(|m| &m.content)
+            {
+                self.said.lock().unwrap().push(text.clone());
+            }
+            let events = [
+                crate::StreamEvent::ToolCallComplete {
+                    id: "t".to_string(),
+                    name: "file_read".to_string(),
+                    input: serde_json::json!({ "path": "Cargo.toml" }),
+                },
+                crate::StreamEvent::Usage(self.used),
+                crate::StreamEvent::Done,
+            ];
+            Ok(Box::pin(futures::stream::iter(events.map(Ok))))
+        }
+        fn max_context_tokens(&self) -> usize {
+            100_000
+        }
+        fn provider_name(&self) -> &str {
+            "busy"
+        }
+        fn model_name(&self) -> &str {
+            "busy"
+        }
+        async fn health_check(&self) -> crate::Result<crate::provider::ProviderHealth> {
+            unimplemented!("not used")
+        }
+    }
+
+    /// The turns a run got with these limits, and what it was told in words.
+    async fn run_busy(config: &HeartbeatConfig, used: crate::RequestUsage) -> (u32, Vec<String>) {
+        let said = Arc::default();
+        let provider = Busy {
+            used,
+            said: Arc::clone(&said),
+        };
+        let router = crate::ModelRouter::with_provider(Box::new(provider));
+        let mut agent = Agent::from_router(router, agent_config(config)).unwrap();
+        turns(&mut agent, "go".to_string()).await.unwrap();
+        let said = said.lock().unwrap().clone();
+        (agent.tool_call_count(), said)
+    }
+
+    #[tokio::test]
+    async fn a_run_is_told_once_to_finish_before_its_limit() {
+        let used = crate::RequestUsage {
+            input_tokens: 100,
+            ..Default::default()
+        };
+        let by_tokens = HeartbeatConfig {
+            token_budget: 1000,
+            max_tool_calls: 1000,
+            ..HeartbeatConfig::default()
+        };
+        assert_eq!(
+            run_busy(&by_tokens, used).await,
+            (10, vec!["go".to_string(), WRAP_UP.to_string()])
+        );
+        let by_calls = HeartbeatConfig {
+            token_budget: 1_000_000,
+            max_tool_calls: 10,
+            ..HeartbeatConfig::default()
+        };
+        assert_eq!(
+            run_busy(&by_calls, used).await,
+            (10, vec!["go".to_string(), WRAP_UP.to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_that_reads_its_conversation_from_the_cache_goes_on_for_longer() {
+        let config = HeartbeatConfig {
+            token_budget: 1000,
+            max_tool_calls: 1000,
+            ..HeartbeatConfig::default()
+        };
+        let read = |input_tokens, cached_tokens| crate::RequestUsage {
+            input_tokens,
+            cached_tokens,
+            ..Default::default()
+        };
+        assert_eq!(run_busy(&config, read(100, 0)).await.0, 10);
+        assert_eq!(run_busy(&config, read(0, 100)).await.0, 100);
     }
 
     #[test]

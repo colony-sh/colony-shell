@@ -122,6 +122,12 @@ pub(super) const COORDINATOR: Station = Station {
 /// Most tokens one station uses in a day.
 const DAILY_TOKENS: u64 = 10_000_000;
 
+/// What a builder is told first when the one before it was stopped, for example at its token
+/// limit.
+pub(super) const CUT_SHORT: &str =
+    "The last attempt was stopped before it was done. /work holds what it \
+    did. Look at that first, then go on from there. Do not start over.";
+
 /// The scenario every plan for writing has, whatever its planner thought of.
 const CLAIMS: &str = "## Every claim holds\nList each fact, figure, name, quote and promise in \
     the new text. Look up each one in the request or in the project. All of them are there, and \
@@ -819,7 +825,15 @@ fn build(log: &EventLog, item: &Item) -> Result<Next, String> {
                     None,
                 ));
             }
-        } else if item.commit.is_none() || !item.feedback.is_empty() {
+            // What it did is kept, so the next attempt goes on from it.
+            if let Some(why) = done.cut_short {
+                let why = format!("{}: {why}", station_of(item)?.agent);
+                let feedback = format!("{CUT_SHORT}\n\n{}", before_the_cut(&item.feedback));
+                return Ok(Next::rebuild(why, feedback, Some(tree.head()?)));
+            }
+        } else if item.commit.is_none()
+            || !(item.feedback.is_empty() || item.feedback.starts_with(CUT_SHORT))
+        {
             let mut next = Next::rebuild("the build changed nothing", String::new(), None);
             next.feedback = None;
             return Ok(next);
@@ -846,6 +860,11 @@ fn build(log: &EventLog, item: &Item) -> Result<Next, String> {
         },
         Some((why, feedback)) => Next::rebuild(why, feedback, Some(head)),
     })
+}
+
+/// What a builder was to mend before it, or the ones before it, were stopped.
+pub(super) fn before_the_cut(feedback: &str) -> &str {
+    feedback.strip_prefix(CUT_SHORT).unwrap_or(feedback).trim()
 }
 
 /// What the builder is told. Never a scenario, nor that there are any.

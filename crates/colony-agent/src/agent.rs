@@ -221,7 +221,7 @@ impl Agent {
     }
 
     /// Shared constructor body: initialise an `Agent` from an already-configured router.
-    fn from_router(router: ModelRouter, config: AgentConfig) -> Result<Self> {
+    pub(crate) fn from_router(router: ModelRouter, config: AgentConfig) -> Result<Self> {
         let mut tools = ToolRegistry::with_builtins();
         if !config.auto_approve_patterns.is_empty() {
             tools.set_auto_approve(config.auto_approve_patterns.clone());
@@ -516,6 +516,7 @@ impl Agent {
         let mut response_text = String::new();
         // What the model wrote, in its order: providers need it back unchanged.
         let mut blocks: Vec<ContentBlock> = Vec::new();
+        let mut usage = None;
 
         while let Some(event) = stream.next().await {
             match event? {
@@ -541,6 +542,8 @@ impl Agent {
                 }
 
                 StreamEvent::Thinking(block) => blocks.push(block),
+
+                StreamEvent::Usage(used) => usage = Some(used),
 
                 StreamEvent::Done => {
                     debug!("Stream completed");
@@ -571,7 +574,14 @@ impl Agent {
                 });
             }
         }
-        self.record_usage_estimate(&response_text);
+        match usage {
+            Some(used) => {
+                self.token_tracker.record(used);
+            }
+            None => {
+                self.record_usage_estimate(&response_text);
+            }
+        }
         if !blocks.is_empty() {
             self.messages.push(Message {
                 role: MessageRole::Assistant,
@@ -603,9 +613,9 @@ impl Agent {
         Ok(response_text)
     }
 
-    /// Record a request's token usage, estimated at four characters a token (the providers'
-    /// streams carry no usage counts). Returns the output estimate.
-    // ponytail: character estimate, replace with provider usage counts once streams report them
+    /// Record a request's token usage, estimated at four characters a token, for a provider
+    /// whose stream has no [`StreamEvent::Usage`]. Returns the output estimate.
+    // ponytail: only Anthropic's stream reports usage; the others are still estimated
     fn record_usage_estimate(&mut self, response_text: &str) -> u64 {
         let input_tokens = self
             .messages
@@ -616,6 +626,7 @@ impl Agent {
         self.token_tracker.record(RequestUsage {
             input_tokens,
             output_tokens,
+            cached_tokens: 0,
         });
         output_tokens
     }

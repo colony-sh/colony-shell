@@ -8,6 +8,7 @@ use crate::provider::{
     CompletionRequest, CompletionStream, ContentBlock, MessageContent, MessageRole, ModelProvider,
     ProviderHealth, StreamEvent as ProviderStreamEvent, ToolDefinition,
 };
+use crate::token_accounting::RequestUsage;
 use crate::{AgentError, Result};
 use async_trait::async_trait;
 use claude_sdk::{ClaudeClient, ConversationBuilder, StreamEvent as ClaudeStreamEvent};
@@ -74,6 +75,10 @@ impl AnthropicProvider {
             if !content.is_empty() {
                 messages.push(claude_sdk::Message { role, content });
             }
+        }
+
+        if request.enable_caching {
+            mark_for_cache(&mut messages);
         }
 
         (builder, messages)
@@ -144,6 +149,25 @@ impl ModelProvider for AnthropicProvider {
     }
 }
 
+/// Ask for everything up to the last block that can say so to be cached, so that the next
+/// request of a tool loop reads the conversation from there instead of paying for it again.
+// ponytail: claude-sdk 1.0 cannot mark a tool result, so the newest results are cached one
+// request late.
+fn mark_for_cache(messages: &mut [claude_sdk::Message]) {
+    let last = messages
+        .iter_mut()
+        .rev()
+        .flat_map(|m| m.content.iter_mut().rev())
+        .find_map(|block| match block {
+            claude_sdk::ContentBlock::Text { cache_control, .. }
+            | claude_sdk::ContentBlock::ToolUse { cache_control, .. } => Some(cache_control),
+            _ => None,
+        });
+    if let Some(mark) = last {
+        *mark = Some(claude_sdk::types::CacheControl::ephemeral());
+    }
+}
+
 /// One block of a message, in the SDK's form. `None`: blank text, which the API refuses.
 fn convert_block(block: &ContentBlock) -> Option<claude_sdk::ContentBlock> {
     Some(match block.clone() {
@@ -183,11 +207,13 @@ fn convert_block(block: &ContentBlock) -> Option<claude_sdk::ContentBlock> {
 /// Tool calls being streamed, by content-block index. A tool's input arrives as pieces of
 /// JSON (`input_json_delta`) between its block's start and stop; the call is complete, and
 /// reported as [`ProviderStreamEvent::ToolCallComplete`], only at the stop. Reasoning is
-/// gathered the same way, as (thinking, signature).
+/// gathered the same way, as (thinking, signature). What the request read is said at the start
+/// of the stream and what the model wrote at its end, so the first is kept for the second.
 #[derive(Default)]
 struct ToolCalls {
     open: std::collections::HashMap<usize, (String, String, String)>,
     thinking: std::collections::HashMap<usize, (String, String)>,
+    read: RequestUsage,
 }
 
 impl ToolCalls {
@@ -262,6 +288,22 @@ impl ToolCalls {
                     })?
                 };
                 Ok(ProviderStreamEvent::ToolCallComplete { id, name, input })
+            }
+            ClaudeStreamEvent::MessageStart { message } => {
+                let usage = message.usage;
+                self.read = RequestUsage {
+                    input_tokens: u64::from(usage.input_tokens)
+                        + u64::from(usage.cache_creation_input_tokens.unwrap_or_default()),
+                    output_tokens: u64::from(usage.output_tokens),
+                    cached_tokens: u64::from(usage.cache_read_input_tokens.unwrap_or_default()),
+                };
+                Ok(ProviderStreamEvent::Usage(self.read))
+            }
+            ClaudeStreamEvent::MessageDelta { usage, .. } => {
+                Ok(ProviderStreamEvent::Usage(RequestUsage {
+                    output_tokens: u64::from(usage.output_tokens),
+                    ..self.read
+                }))
             }
             ClaudeStreamEvent::MessageStop => Ok(ProviderStreamEvent::Done),
             ClaudeStreamEvent::Error { error } => Ok(ProviderStreamEvent::Error {
@@ -387,6 +429,76 @@ mod tests {
                     {"type": "tool_result", "tool_use_id": "t1", "content": "a.txt"}]}
             ])
         );
+    }
+
+    #[test]
+    fn a_tool_loop_is_cached_up_to_its_last_call() {
+        use crate::provider::Message;
+        let call = |id: &str| Message {
+            role: MessageRole::Assistant,
+            content: MessageContent::Blocks(vec![ContentBlock::ToolUse {
+                id: id.into(),
+                name: "shell".into(),
+                input: serde_json::json!({}),
+            }]),
+        };
+        let result = |id: &str| Message {
+            role: MessageRole::User,
+            content: MessageContent::Blocks(vec![ContentBlock::ToolResult {
+                tool_use_id: id.into(),
+                content: "ok".into(),
+            }]),
+        };
+        let mut request = CompletionRequest::new().enable_caching();
+        request.messages = vec![Message {
+            role: MessageRole::User,
+            content: MessageContent::Text("go".into()),
+        }];
+        let marked = |request: &CompletionRequest| -> Vec<String> {
+            let (_, messages) = AnthropicProvider::new("k", "m").build_conversation(request);
+            let json = serde_json::to_value(&messages).unwrap();
+            json.as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|m| m["content"].as_array().unwrap().clone())
+                .filter(|b| b["cache_control"]["type"] == "ephemeral")
+                .map(|b| b["id"].as_str().or(b["text"].as_str()).unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(marked(&request), ["go"]);
+        request
+            .messages
+            .extend([call("t1"), result("t1"), call("t2"), result("t2")]);
+        assert_eq!(marked(&request), ["t2"], "one mark, on the newest call");
+        request.enable_caching = false;
+        assert!(marked(&request).is_empty());
+    }
+
+    #[test]
+    fn usage_is_what_the_api_counted() {
+        let mut calls = ToolCalls::default();
+        calls
+            .convert(sse(
+                serde_json::json!({"type": "message_start", "message": {
+                "id": "m", "type": "message", "role": "assistant", "model": "m", "content": [],
+                "usage": {"input_tokens": 3, "output_tokens": 1,
+                    "cache_creation_input_tokens": 40, "cache_read_input_tokens": 5000}}}),
+            ))
+            .unwrap();
+        let end = calls
+            .convert(sse(serde_json::json!({"type": "message_delta",
+                "delta": {"stop_reason": "tool_use"},
+                "usage": {"input_tokens": 3, "output_tokens": 70}})))
+            .unwrap();
+        let ProviderStreamEvent::Usage(used) = end else {
+            panic!("{end:?}");
+        };
+        let counted = RequestUsage {
+            input_tokens: 43,
+            output_tokens: 70,
+            cached_tokens: 5000,
+        };
+        assert_eq!(used, counted);
     }
 
     #[test]

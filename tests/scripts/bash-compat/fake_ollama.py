@@ -9,7 +9,7 @@ seconds before answering.
 
 If <dir>/script exists, it is a JSON list read one entry per request, before <dir>/reply
 takes over: a string is a text reply, and {"tool_calls": [{"name", "arguments"}]} asks for
-those tool calls.
+those tool calls. {"fail": true} is answered with a server error, which ends the run.
 """
 
 import json
@@ -60,6 +60,9 @@ class Handler(BaseHTTPRequestHandler):
         with open(os.path.join(DIR, "served"), "w") as f:
             f.write(str(served + 1))
         step = script[served] if served < len(script) else read("reply", "PASS: ok")
+        if isinstance(step, dict) and step.get("fail"):
+            self.send_error(500)
+            return
         if isinstance(step, dict):
             calls = [{"function": c} for c in step["tool_calls"]]
             message = {"role": "assistant", "content": "", "tool_calls": calls}

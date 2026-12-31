@@ -6,16 +6,25 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// How many tokens read from a provider's cache count as one. Providers bill them at a tenth
+/// of the price of new ones, or less.
+const CACHED_PER_TOKEN: u64 = 10;
+
 /// Token usage for a single request
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestUsage {
+    /// What the model read that was not in the provider's cache.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// What it read again from the provider's cache.
+    #[serde(default)]
+    pub cached_tokens: u64,
 }
 
 impl RequestUsage {
+    /// What the request counts for: cached tokens at a tenth.
     pub fn total(&self) -> u64 {
-        self.input_tokens + self.output_tokens
+        self.input_tokens + self.output_tokens + self.cached_tokens / CACHED_PER_TOKEN
     }
 }
 
@@ -24,13 +33,18 @@ impl RequestUsage {
 pub struct UsageStats {
     pub total_input_tokens: u64,
     pub total_output_tokens: u64,
+    #[serde(default)]
+    pub total_cached_tokens: u64,
     pub request_count: u64,
     pub per_conversation: HashMap<String, ConversationUsage>,
 }
 
 impl UsageStats {
+    /// What all of it counts for against a budget: cached tokens at a tenth.
     pub fn total_tokens(&self) -> u64 {
-        self.total_input_tokens + self.total_output_tokens
+        self.total_input_tokens
+            + self.total_output_tokens
+            + self.total_cached_tokens / CACHED_PER_TOKEN
     }
 }
 
@@ -39,12 +53,14 @@ impl UsageStats {
 pub struct ConversationUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
     pub request_count: u64,
 }
 
 impl ConversationUsage {
     pub fn total_tokens(&self) -> u64 {
-        self.input_tokens + self.output_tokens
+        self.input_tokens + self.output_tokens + self.cached_tokens / CACHED_PER_TOKEN
     }
 }
 
@@ -140,6 +156,7 @@ impl TokenTracker {
     pub fn record(&mut self, usage: RequestUsage) -> BudgetWarning {
         self.stats.total_input_tokens += usage.input_tokens;
         self.stats.total_output_tokens += usage.output_tokens;
+        self.stats.total_cached_tokens += usage.cached_tokens;
         self.stats.request_count += 1;
 
         if let Some(ref conv_id) = self.current_conversation {
@@ -150,6 +167,7 @@ impl TokenTracker {
                 .or_default();
             conv.input_tokens += usage.input_tokens;
             conv.output_tokens += usage.output_tokens;
+            conv.cached_tokens += usage.cached_tokens;
             conv.request_count += 1;
         }
 
@@ -202,8 +220,22 @@ mod tests {
         let usage = RequestUsage {
             input_tokens: 100,
             output_tokens: 50,
+            ..RequestUsage::default()
         };
         assert_eq!(usage.total(), 150);
+    }
+
+    #[test]
+    fn what_is_read_from_the_cache_counts_a_tenth() {
+        let mut tracker = TokenTracker::new().with_budget(TokenBudget::new(1000));
+        let warning = tracker.record(RequestUsage {
+            input_tokens: 100,
+            output_tokens: 50,
+            cached_tokens: 5_000,
+        });
+        assert_eq!(tracker.stats().total_tokens(), 650);
+        assert_eq!(warning, BudgetWarning::None);
+        assert_eq!(tracker.budget_remaining(), Some(350));
     }
 
     #[test]
@@ -243,6 +275,7 @@ mod tests {
         tracker.record(RequestUsage {
             input_tokens: 100,
             output_tokens: 50,
+            ..RequestUsage::default()
         });
 
         assert_eq!(tracker.stats().total_input_tokens, 100);
@@ -258,10 +291,12 @@ mod tests {
         tracker.record(RequestUsage {
             input_tokens: 100,
             output_tokens: 50,
+            ..RequestUsage::default()
         });
         tracker.record(RequestUsage {
             input_tokens: 200,
             output_tokens: 100,
+            ..RequestUsage::default()
         });
 
         assert_eq!(tracker.stats().total_input_tokens, 300);
@@ -277,12 +312,14 @@ mod tests {
         tracker.record(RequestUsage {
             input_tokens: 100,
             output_tokens: 50,
+            ..RequestUsage::default()
         });
 
         tracker.set_conversation("conv-2");
         tracker.record(RequestUsage {
             input_tokens: 200,
             output_tokens: 100,
+            ..RequestUsage::default()
         });
 
         let conv1 = tracker.conversation_usage("conv-1").unwrap();
@@ -301,24 +338,28 @@ mod tests {
         let warning = tracker.record(RequestUsage {
             input_tokens: 50,
             output_tokens: 50,
+            ..RequestUsage::default()
         });
         assert_eq!(warning, BudgetWarning::None);
 
         let warning = tracker.record(RequestUsage {
             input_tokens: 50,
             output_tokens: 0,
+            ..RequestUsage::default()
         });
         assert_eq!(warning, BudgetWarning::Warning);
 
         let warning = tracker.record(RequestUsage {
             input_tokens: 30,
             output_tokens: 0,
+            ..RequestUsage::default()
         });
         assert_eq!(warning, BudgetWarning::Critical);
 
         let warning = tracker.record(RequestUsage {
             input_tokens: 50,
             output_tokens: 0,
+            ..RequestUsage::default()
         });
         assert_eq!(warning, BudgetWarning::Exceeded);
     }
@@ -332,6 +373,7 @@ mod tests {
         tracker.record(RequestUsage {
             input_tokens: 300,
             output_tokens: 200,
+            ..RequestUsage::default()
         });
 
         assert_eq!(tracker.budget_remaining(), Some(500));
@@ -351,6 +393,7 @@ mod tests {
         tracker.record(RequestUsage {
             input_tokens: 100,
             output_tokens: 50,
+            ..RequestUsage::default()
         });
         assert_eq!(tracker.stats().total_tokens(), 150);
 
