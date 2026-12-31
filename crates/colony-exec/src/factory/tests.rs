@@ -12,7 +12,7 @@ pub(super) fn log() -> (tempfile::TempDir, EventLog) {
     (dir, log)
 }
 
-fn sh(dir: &Path, script: &str) -> String {
+pub(super) fn sh(dir: &Path, script: &str) -> String {
     let out = Command::new("sh")
         .args(["-ec", script])
         .current_dir(dir)
@@ -222,8 +222,19 @@ fn filing_checks_the_repository_and_carries_its_image_and_hosts() {
     .unwrap();
     assert_eq!(filing(|_| ()).unwrap(), 2);
     assert_eq!((of(2).image.as_str(), of(2).grants.len()), ("node:1", 1));
-    filing(|f| f.image = "rust:1".into()).unwrap();
+    assert!(filing(|f| f.memory = "lots".into())
+        .unwrap_err()
+        .contains("bad memory size"));
+    filing(|f| {
+        f.image = "rust:1".into();
+        f.memory = "3g".into();
+    })
+    .unwrap();
     assert_eq!((of(3).image.as_str(), of(3).grants.len()), ("rust:1", 0));
+    // The size stays, and a filing that has none is logged as it was before.
+    filing(|_| ()).unwrap();
+    assert_eq!((of(2).memory.as_str(), of(4).memory.as_str()), ("", "3g"));
+    assert!(!serde_json::to_string(&of(2)).unwrap().contains("memory"));
 }
 
 #[test]
@@ -356,7 +367,7 @@ fn what_you_ask_to_change_is_part_of_the_request() {
 }
 
 /// A patch as a station's container makes it.
-fn patch(work: &Path, change: &str) -> Vec<u8> {
+pub(super) fn patch(work: &Path, change: &str) -> Vec<u8> {
     sh(work, "rm -rf ../base.git; G='git --git-dir=../base.git --work-tree=.'; $G init -q; $G add -A -f; $G -c user.name=c -c user.email=c@c commit -qm base");
     sh(work, change);
     Command::new("sh")

@@ -123,6 +123,7 @@
 
 77. Give every copy of Colony its own target directory. Cargo names a workspace member's build by its path inside the workspace and judges it by file times, so two copies that share CARGO_TARGET_DIR can hand each other stale code with no warning
 78. GRAFT.toml lists what a copy may change. Anything new is protected until it is listed there, and a path is opened only in a change of its own
+81. Do not commit GRAFT.lock to the maker's main branch: a base branch that has one is a copy, and the factory's guard refuses changes to its protected parts. Sign a release on a branch of its own
 
 ## TLA+
 

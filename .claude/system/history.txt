@@ -2424,3 +2424,9 @@
 [2026-12-30 18:50] BUG: F104 a changed copy built in a target directory shared with another copy ran without its change. See rule 77
 [2026-12-30 19:05] COMPLETE: F104 step 1; colony-graft 11, colony-exec lib 632, colony-ui-core 114, colony-tui 242, BATS 76 5/5 (new), clippy and fmt clean, verify 10/10. A copy built from nothing, one with a new prompt piece showed it, and a copy handed out by a copy was the same file for file. Not deployed to the soak binaries
 [2026-12-30 19:25] FIX: F104 a doc comment linked a private item, which CI's rustdoc refuses. cargo doc with -D warnings is clean for colony-graft, colony-exec and colony-ui-core. BATS 76 5/5 on CI's release build
+[2026-12-31 13:20] START: F104 step 2 of 5: the factory changes a copy
+[2026-12-31 13:40] DECISION: F104 a repository is a copy when its base branch has a GRAFT.lock. The maker's own repository must not keep a committed one on the branch it works on, or the factory would refuse work there
+[2026-12-31 13:40] DECISION: F104 the guard compares git's tree with the list and never a checkout, so what it judges is exactly what is committed
+[2026-12-31 13:40] DECISION: F104 a copy whose base branch already has a protected change gets no work at all: nothing built on it could pass
+[2026-12-31 13:40] CHANGE: F104 colony-events has the workspace's version, because the version is in the list and both programs must carry the same one
+[2026-12-31 14:05] COMPLETE: F104 step 2; colony-graft 13, colony-exec factory tests with 7 new for the guard, Factory.tla has the guard and ProtectedStays and passes with one and two pieces of work, BATS 77 3/3 (new), 70 71 73 74 76 pass. A new prompt piece went through the line with the real cargo test in the container, at 1g and at 3g. No real model, not deployed to the soak binaries

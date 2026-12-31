@@ -1646,11 +1646,12 @@ dependencies = [
 
 [[package]]
 name = "colony-events"
-version = "0.1.0"
+version = "0.4.2"
 dependencies = [
  "chrono",
  "colony-agent",
  "colony-exec",
+ "colony-graft",
  "colony-mail",
  "colony-tuple",
  "dirs 5.0.1",

@@ -106,6 +106,7 @@ async fn main() {
         }
     };
 
+    colony_graft::carry(include_bytes!(concat!(env!("OUT_DIR"), "/graft.tar.gz")));
     colony_agent::heartbeat::install();
 
     // The reports viewport. A daemon that cannot serve it still runs the heartbeats.

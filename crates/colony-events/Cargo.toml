@@ -1,6 +1,7 @@
 [package]
 name = "colony-events"
-version = "0.1.0"
+# The version its list of files is of, so the same as colony's.
+version.workspace = true
 edition = "2021"
 
 [[bin]]
@@ -8,6 +9,7 @@ name = "colony-events"
 path = "src/main.rs"
 
 [dependencies]
+colony-graft = { workspace = true }
 colony-exec = { path = "../colony-exec" }
 colony-agent = { path = "../colony-agent" }
 colony-mail = { path = "../colony-mail" }
@@ -24,3 +26,6 @@ dirs = { workspace = true }
 signal-hook = { workspace = true }
 thiserror = { workspace = true }
 libc = "0.2"
+
+[build-dependencies]
+colony-graft = { workspace = true }

@@ -15,9 +15,10 @@ use crate::heartbeat::parse_duration;
 const HELP: &str = "\
 factory new <title> [--factory software|marketing|content] [--brief <file>]
                     [--in <dir>] [--base <branch>] [--image <image>]
-                    [--allow-host <host>]...
-                          file work against the repository you are in. Its image and hosts
-                          are those of the last work filed there unless you name others.
+                    [--allow-host <host>]... [--memory <size>]
+                          file work against the repository you are in. Its image, hosts and
+                          memory are those of the last work filed there unless you name
+                          others. A container has 1g of memory, or as much as you say
                           software changes code, marketing writes a campaign, content writes
                           one piece; nothing is published or sent
 factory list              everything on the line
@@ -29,7 +30,7 @@ factory retry <n>         try again, when it is stuck
 factory revise <n> <what> send it back to the planner with what should change
 factory drop <n>          give it up; its branch stays
 factory watch [<dir>] [--every <dur>] [--base <branch>] [--image <image>]
-                    [--allow-host <host>]...
+                    [--allow-host <host>]... [--memory <size>]
                           have the scout look through a repository's GitHub issues, failing
                           CI and TODOs, every day unless you say otherwise, and stage work
 factory scout [<dir>]     have it look now
@@ -84,6 +85,7 @@ fn cmd_new(log: &EventLog, args: &[String], actor: &str, cwd: &Path) -> Result<(
             "--base" => filing.base.clone_from(value),
             "--image" => filing.image.clone_from(value),
             "--allow-host" => filing.grants.push(value.clone()),
+            "--memory" => filing.memory.clone_from(value),
             other => return Err(format!("unknown option {other}")),
         }
     }
@@ -119,6 +121,7 @@ fn cmd_watch(log: &EventLog, args: &[String], actor: &str, cwd: &Path) -> Result
             "--base" => filing.base.clone_from(value),
             "--image" => filing.image.clone_from(value),
             "--allow-host" => filing.grants.push(value.clone()),
+            "--memory" => filing.memory.clone_from(value),
             other => return Err(format!("unknown option {other}")),
         }
     }

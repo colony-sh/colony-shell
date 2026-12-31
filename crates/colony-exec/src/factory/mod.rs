@@ -24,6 +24,7 @@
 //!   the daemon applies in a worktree on branch `factory/<n>`.
 //! - The daemon runs the plan's checks itself, in a fresh container, on the commit.
 //! - The builder is never told the scenarios, only what the verifier saw when one failed.
+//! - In a copy of Colony, a change stays inside the parts a copy may change (`guard.rs`).
 //! - Your branch moves only when you answer `merge`, and only by fast-forward to a commit
 //!   whose checks passed with your branch already merged in.
 
@@ -31,6 +32,7 @@ pub mod chat;
 mod cli;
 mod facts;
 mod git;
+mod guard;
 mod line;
 pub mod projects;
 pub mod scout;
@@ -173,6 +175,11 @@ pub struct Filing {
     /// The hosts they may reach.
     #[serde(default)]
     pub grants: Vec<String>,
+    /// The most memory a container of its may use, as `3g` or `800m`. Empty when filing: that
+    /// of the last work filed in the same repository. Empty after: what a container has
+    /// unless told otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub memory: String,
     /// Where the scout found it: `issue#12`, `ci:Test@1a2b3c4d5e` or `todo:src/a.rs@<line>`.
     /// `chat@<message>`: you asked the coordinator for it.
     /// `None`: you filed it.
@@ -192,6 +199,7 @@ impl Filing {
             base: String::new(),
             image: String::new(),
             grants: Vec::new(),
+            memory: String::new(),
             source: None,
             factory: Factory::default(),
         }
@@ -517,6 +525,9 @@ fn settle(work: &Work, filing: &mut Filing) -> Result<(), String> {
         .map(|g| crate::sandbox::check_grant(g))
         .collect::<Result<_, _>>()?;
 
+    if !filing.memory.is_empty() {
+        crate::sandbox::check_memory(&filing.memory)?;
+    }
     let last = work.iter().rev().find(|i| i.filing.repo == filing.repo);
     if let Some(last) = last {
         if filing.image.is_empty() && filing.grants.is_empty() {
@@ -524,6 +535,9 @@ fn settle(work: &Work, filing: &mut Filing) -> Result<(), String> {
         }
         if filing.image.is_empty() {
             filing.image.clone_from(&last.filing.image);
+        }
+        if filing.memory.is_empty() {
+            filing.memory.clone_from(&last.filing.memory);
         }
     }
     if filing.image.is_empty() {

@@ -8,7 +8,7 @@ This is for people and agents who change a copy that `graft eject` wrote. The co
 
 - `crates/colony-ui-core/src/builtins/`: the pieces of the prompt and the sidebar, one file each.
 - `crates/colony-ui-core/src/registry.rs`: the list of the prompt's pieces, and which of them the prompt shows.
-- `changes/`: a place to write down what you changed and why.
+- `changes/`: what was changed and why, one folder for each change.
 
 Everything else is protected. You can still edit it, because the files are yours, but then `graft check` refuses the copy, and it can no longer take fixes from Colony's maker.
 
@@ -30,6 +30,21 @@ colony -c 'graft check . --build'    # and it builds, and its tests pass
 Run them with the Colony you have installed, never with the one you just built: the copy must not be what judges the copy.
 
 `--build` runs the copy's code on your machine with your rights. Read a change that you did not make before you do that.
+
+## Having the factory change it
+
+```bash
+factory new Show the battery in the prompt
+```
+
+Colony's factory plans, builds and checks a change in a copy as it does in any project, and it comes to you before it is built and before it is merged. Two things are added:
+
+- The daemon compares every change with the list it carries, before it is committed and again before it lands. A change to a protected part goes back to the builder.
+- It saves the change in `changes/<name>/`: `reason.md` has the plan, `change.toml` has the checks and the files, and `copied` has the files whose code the builder says it copied. Nothing can make the builder be right about that last one, so read it.
+
+The containers need Rust, which the image from `scripts/build-run-image.sh` has. The tests of the prompt's pieces compile in a container's usual 1 GB. If a compiler is killed, give the containers more, such as `--memory 3g`. Podman's machine on a Mac must have at least as much. If the crates are not in the image, let the containers reach them with `--allow-host index.crates.io --allow-host static.crates.io`.
+
+The daemon has to carry its list, so build `colony` and `colony-events` together, for release. A daemon that cannot judge a copy takes no change to it.
 
 ## Licence
 

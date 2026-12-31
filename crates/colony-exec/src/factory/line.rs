@@ -7,6 +7,7 @@ use std::thread::JoinHandle;
 use colony_tuple::{Address, EventLog, Scope};
 use serde_json::json;
 
+use super::guard::Guard;
 use super::{
     chat, scout, tree_of, Export, Factory, Filing, Item, Move, Plan, State, Work, APPROVE, DROP,
     FAILS_MAX, MERGE, PLAN_RECORDED, RETRY, REVISE, START, WORK_MOVED, WORK_RELEASED, WORK_STARTED,
@@ -646,6 +647,7 @@ pub(super) fn job(
         dir: dir.0.clone(),
         image: filing.image.clone(),
         grants: filing.grants.clone(),
+        memory: filing.memory.clone(),
         system: station.system.to_string(),
         brief,
         read: read.iter().map(ToString::to_string).collect(),
@@ -664,6 +666,7 @@ pub(super) fn hosts(filing: &Filing) -> String {
 
 fn plan(log: &EventLog, item: &Item) -> Result<Next, String> {
     let repo = &item.filing.repo;
+    let guard = Guard::of(item, repo)?;
     // Once there is a build, a new plan starts from it.
     let from = match &item.commit {
         Some(commit) => commit.clone(),
@@ -677,6 +680,9 @@ fn plan(log: &EventLog, item: &Item) -> Result<Next, String> {
         hosts(&item.filing)
     );
     brief.push_str(&Work::from_log(log)?.standing(repo));
+    if let Some(guard) = &guard {
+        brief.push_str(&guard.planner_brief());
+    }
     if let Some(plan) = &item.plan {
         brief.push_str(&format!(
             "\n# The plan so far\n\n/work holds what was built from it, if anything. Write all three files again, \
@@ -712,6 +718,10 @@ fn plan(log: &EventLog, item: &Item) -> Result<Next, String> {
                 ..Next::on(State::Plan, format!("the plan was not usable: {why}"))
             });
         }
+    };
+    let plan = match &guard {
+        Some(guard) => guard.with_checks(plan),
+        None => plan,
     };
     let mut data = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
     data["content"] = json!(plan.render());
@@ -790,8 +800,9 @@ pub(super) fn read_plan(files: &[Option<String>]) -> Result<Plan, String> {
 fn build(log: &EventLog, item: &Item) -> Result<Next, String> {
     let plan = item.plan.as_ref().ok_or("it has no plan")?;
     let base = &item.filing.base;
-    let tree = tree_of(item);
+    let mut tree = tree_of(item);
     tree.open(base, item.commit.is_some())?;
+    tree.guard = Guard::of(item, &tree.dir)?;
     let head = tree.head()?;
     // A commit the log does not know of: the daemon stopped after the builder was done.
     let unchecked = match &item.commit {
@@ -800,15 +811,11 @@ fn build(log: &EventLog, item: &Item) -> Result<Next, String> {
     };
     if !unchecked {
         let dir = Export::of(item, &tree.dir, &head)?;
-        let done = job(
-            log,
-            &item.filing,
-            station_of(item)?,
-            &dir,
-            builder_brief(item, plan),
-            &[],
-            true,
-        )?;
+        let mut brief = builder_brief(item, plan);
+        if let Some(guard) = &tree.guard {
+            brief.push_str(&guard.builder_brief());
+        }
+        let done = job(log, &item.filing, station_of(item)?, &dir, brief, &[], true)?;
         if !done.patch.is_empty() {
             let message = format!("{}\n\n{}", item.filing.title, done.address);
             if let Err(why) = tree.commit_patch(&done.patch, &message) {
@@ -880,8 +887,13 @@ fn failed_checks(
         return Ok(Some(("conflict markers are left".to_string(), feedback)));
     }
     let dir = Export::of(item, &tree.dir, commit)?;
-    let Filing { image, grants, .. } = &item.filing;
-    let sandbox = Sandbox::start(CHECKS, item.id, image, &dir.0, grants)?;
+    let Filing {
+        image,
+        grants,
+        memory,
+        ..
+    } = &item.filing;
+    let sandbox = Sandbox::start_with(CHECKS, item.id, image, &dir.0, grants, memory)?;
     let results: Result<Vec<_>, String> = plan
         .checks
         .iter()
@@ -964,6 +976,9 @@ fn verify(log: &EventLog, item: &Item) -> Result<Next, String> {
     for (scenario, (_, saw)) in plan.scenarios.iter().zip(&verdicts) {
         let title = scenario.lines().next().unwrap_or_default();
         note.push_str(&format!("\n- {}: {saw}", title.trim_start_matches("## ")));
+    }
+    if let Some(guard) = Guard::of(item, &tree.dir)? {
+        note.push_str(&guard.note(&tree));
     }
     note.push_str(&format!(
         "\n\n# Change\n\n{}",
@@ -1069,6 +1084,12 @@ fn merge(item: &Item) -> Result<Next, String> {
         }
     }
     let head = tree.head()?;
+    let guard = Guard::of(item, &tree.dir)?;
+    if let Some(why) = guard.and_then(|g| g.refuses(&tree.dir, &head)) {
+        let feedback = format!("Your change could not be merged: {why}");
+        let why = "the change is not one this copy may have";
+        return Ok(Next::rebuild(why, feedback, Some(head)));
+    }
     // Not the commit you were shown: base came in, now or before the daemon last stopped.
     if head != *commit {
         if let Some((why, feedback)) = failed_checks(item, plan, &tree, &head)? {

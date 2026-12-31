@@ -6,6 +6,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use super::guard::Guard;
+
 fn git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
@@ -88,9 +90,44 @@ pub fn export(repo: &Path, commit: &str, to: &Path) -> Result<(), String> {
     written.map(|_| ())
 }
 
+fn names(listing: &str) -> Vec<String> {
+    let names = listing.split('\0').filter(|n| !n.is_empty());
+    names.map(String::from).collect()
+}
+
+/// What is in `dir`'s index, as a tree.
+pub(super) fn staged_tree(dir: &Path) -> Result<String, String> {
+    text(dir, &["write-tree"])
+}
+
+/// The files in which `dir`'s index differs from `from` in one of the ways `kinds` has the
+/// letters of (git's `--diff-filter`).
+pub(super) fn index_diff(dir: &Path, from: &str, kinds: &str) -> Result<Vec<String>, String> {
+    let filter = format!("--diff-filter={kinds}");
+    let args = ["diff", "--cached", "--name-only", "-z", "--no-renames"];
+    text(dir, &[&args[..], &[&filter, from]].concat()).map(|n| names(&n))
+}
+
+/// A file as `dir`'s index has it.
+pub(super) fn staged_file(dir: &Path, path: &str) -> Option<String> {
+    text(dir, &["cat-file", "blob", &format!(":{path}")]).ok()
+}
+
+/// Whether the commit `at` has the file `path`.
+pub(super) fn has(dir: &Path, at: &str, path: &str) -> bool {
+    text(dir, &["cat-file", "blob", &format!("{at}:{path}")]).is_ok()
+}
+
+/// Where `dir`'s branch left `base`.
+pub(super) fn fork(dir: &Path, base: &str) -> Result<String, String> {
+    text(dir, &["merge-base", base, "HEAD"])
+}
+
 /// The worktree a piece of work is built in, on its own branch.
 pub struct Tree {
     pub dir: PathBuf,
+    /// Judges every change before it is committed, when the repository is a copy.
+    pub(super) guard: Option<Guard>,
     repo: PathBuf,
     branch: String,
 }
@@ -100,6 +137,7 @@ impl Tree {
     pub fn new(repo: &Path, dir: PathBuf, branch: String) -> Self {
         Self {
             dir,
+            guard: None,
             repo: repo.to_path_buf(),
             branch,
         }
@@ -176,7 +214,7 @@ impl Tree {
     }
 
     /// Apply a station's patch and commit it. Refused, with nothing changed, if it does not
-    /// apply or touches `.factory`; git itself refuses `.git` and anything outside the tree.
+    /// apply, touches `.factory` or the guard refuses it; git itself refuses `.git` and anything outside the tree.
     pub fn commit_patch(&self, patch: &[u8], message: &str) -> Result<(), String> {
         let mut child = git(&self.dir)
             .args(["apply", "--index", "--binary", "--whitespace=nowarn", "-"])
@@ -205,7 +243,21 @@ impl Tree {
                 "the change touches {name}, which belongs to the factory"
             ));
         }
+        if let Some(Err(why)) = self.guard.as_ref().map(|g| g.admit(self)) {
+            text(&self.dir, &["reset", "-q", "--hard"])?;
+            return Err(why);
+        }
         text(&self.dir, &["commit", "-q", "-m", message]).map(|_| ())
+    }
+
+    /// Write a file and add it to the index.
+    pub(super) fn add_file(&self, path: &str, content: &str) -> Result<(), String> {
+        let to = self.dir.join(path);
+        to.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&to, content))
+            .map_err(|e| format!("{}: {e}", to.display()))?;
+        text(&self.dir, &["add", "-f", "--", path]).map(|_| ())
     }
 
     /// Bring `base` into the branch. Returns the files that conflict, which are then committed

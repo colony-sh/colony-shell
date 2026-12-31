@@ -277,3 +277,65 @@ fn colonys_own_manifest_reads() {
         assert!(path == "changes/" || root.join(path).exists(), "{path}");
     }
 }
+
+/// Commit all there is in the copy and compare the commit.
+fn check_commit(source: &Source, copy: &Path) -> crate::Result<crate::Checked> {
+    git(copy, &["add", "-A", "-f"]).unwrap();
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    let commit = ["commit", "-q", "--allow-empty", "-m", "c"];
+    git(copy, &[&who[..], &commit[..]].concat()).unwrap();
+    source.check_tree(copy, "HEAD")
+}
+
+#[test]
+fn a_commit_is_compared_as_a_folder_is() {
+    let source = Repo::new("").source();
+    let (_keep, copy) = copy_of(&source);
+    assert!(crate::is_copy(&copy, "HEAD"));
+    assert_eq!(check_commit(&source, &copy).unwrap().core, [""; 0]);
+
+    put(&copy, "src/app/new.rs", "");
+    put(&copy, "src/app/report.rs", "no line end");
+    let checked = check_commit(&source, &copy).unwrap();
+    assert_eq!(checked, source.check(&copy).unwrap());
+    let open = ["src/app/new.rs is new", "src/app/report.rs was changed"];
+    assert_eq!(
+        (checked.open, checked.core),
+        (open.map(String::from).to_vec(), vec![])
+    );
+
+    // Only what is committed counts, and all of it: a folder's check passes over target/.
+    put(&copy, "src/core.rs", "mine\n");
+    assert!(source.check_tree(&copy, "HEAD").unwrap().core.is_empty());
+    git(&copy, &["checkout", "-q", "src/core.rs"]).unwrap();
+    put(&copy, "target/x", "x");
+    std::os::unix::fs::symlink("../core.rs", copy.join("src/app/link")).unwrap();
+    let set = std::os::unix::fs::PermissionsExt::from_mode(0o644);
+    std::fs::set_permissions(copy.join("run.sh"), set).unwrap();
+    assert_eq!(
+        check_commit(&source, &copy).unwrap().core,
+        [
+            "run.sh was changed",
+            "src/app/link is a link or a special file",
+            "target/x is new and outside the open parts",
+        ]
+    );
+    std::fs::remove_file(copy.join(LOCK)).unwrap();
+    let gone = check_commit(&source, &copy);
+    assert!(matches!(gone, Err(Error::Refused(_))) && !crate::is_copy(&copy, "HEAD"));
+}
+
+#[test]
+fn a_list_judges_a_copy_and_cannot_hand_one_out() {
+    let repo = Repo::new("");
+    let source = repo.source();
+    let list = crate::pack_list(repo.path(), "1.0.0").unwrap().archive;
+    let list = Source::read(&list).unwrap();
+    assert_eq!((list.size().0, &list.lock), (2, &source.lock));
+    let (_keep, copy) = copy_of(&source);
+    assert!(list.check(&copy).unwrap().core.is_empty());
+    put(&copy, "src/core.rs", "mine\n");
+    assert_eq!(list.check(&copy).unwrap().core, ["src/core.rs was changed"]);
+    let to = copy.with_file_name("again");
+    assert!(matches!(list.eject(&to), Err(Error::NoSource)) && !to.exists());
+}
