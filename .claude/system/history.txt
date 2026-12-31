@@ -2424,3 +2424,4 @@
 [2026-12-30 18:50] BUG: F104 a changed copy built in a target directory shared with another copy ran without its change. See rule 77
 [2026-12-30 19:05] COMPLETE: F104 step 1; colony-graft 11, colony-exec lib 632, colony-ui-core 114, colony-tui 242, BATS 76 5/5 (new), clippy and fmt clean, verify 10/10. A copy built from nothing, one with a new prompt piece showed it, and a copy handed out by a copy was the same file for file. Not deployed to the soak binaries
 [2026-12-30 19:25] FIX: F104 a doc comment linked a private item, which CI's rustdoc refuses. cargo doc with -D warnings is clean for colony-graft, colony-exec and colony-ui-core. BATS 76 5/5 on CI's release build
+[2026-12-31 00:05] DECISION: F103 when main moved between verify and merge, the scenarios are acted out again on the combined commit before main moves, without asking again. Once for each yes: if main moves during that too, it comes back to the merge gate
